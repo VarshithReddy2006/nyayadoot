@@ -1,0 +1,52 @@
+[
+  {
+    "id": "dept_social_welfare",
+    "category": "pension_welfare",
+    "name": "Department of Social Welfare / State Pension Directorate",
+    "portal": "State e-District Portal / CPGRAMS (Ministry of Rural Development - NSAP)",
+    "portal_url": "https://pgportal.gov.in/",
+    "keywords": ["pension", "widow", "vidhwa", "old age", "bridha", "viklang", "disability", "ration", "aadhaar", "ekyc", "dbt", "installment", "allowance"],
+    "sla_days": 30,
+    "escalation_authority": "District Social Welfare Officer / Sub-Divisional Magistrate (SDM)"
+  },
+  {
+    "id": "dept_municipal_water",
+    "category": "civic_water_sanitation",
+    "name": "Municipal Corporation / Jal Board / Gram Panchayat Water Supply",
+    "portal": "State Municipal Grievance Portal / Swachhata / CPGRAMS",
+    "portal_url": "https://pgportal.gov.in/",
+    "keywords": ["water", "paani", "jal", "pipe", "leak", "drain", "sewer", "nala", "garbage", "kachra", "sanitation", "tap", "supply", "contaminated", "ward"],
+    "sla_days": 15,
+    "escalation_authority": "Municipal Commissioner / Executive Engineer (PHED)"
+  },
+  {
+    "id": "dept_electricity",
+    "category": "civic_electricity",
+    "name": "State Electricity Distribution Company (DISCOM) / Energy Department",
+    "portal": "State DISCOM Consumer Grievance Redressal Forum (CGRF) / CPGRAMS",
+    "portal_url": "https://pgportal.gov.in/",
+    "keywords": ["electricity", "bijli", "transformer", "meter", "bill", "power cut", "voltage", "pole", "wire", "outage", "discom"],
+    "sla_days": 15,
+    "escalation_authority": "Consumer Grievance Redressal Forum (CGRF) / Electricity Ombudsman"
+  },
+  {
+    "id": "dept_consumer",
+    "category": "consumer_dispute",
+    "name": "National Consumer Helpline (NCH) / District Consumer Disputes Redressal Commission",
+    "portal": "INGRAM (National Consumer Helpline) / E-Daakhil",
+    "portal_url": "https://consumerhelpline.gov.in/",
+    "keywords": ["refund", "fraud", "defective", "product", "order", "company", "bank", "emi", "warranty", "overcharge", "hospital", "insurance", "delivery", "scam"],
+    "sla_days": 30,
+    "escalation_authority": "District Consumer Disputes Redressal Commission (E-Daakhil)"
+  },
+  {
+    "id": "dept_rti_general",
+    "category": "rti_transparency",
+    "name": "Public Information Officer (PIO) — Concerned Public Authority",
+    "portal": "RTI Online Portal (Central / State RTI)",
+    "portal_url": "https://rtionline.gov.in/",
+    "keywords": ["rti", "information", "status", "file", "record", "copy", "inspection", "delay", "pending", "application", "transparency", "action taken"],
+    "sla_days": 30,
+    "escalation_authority": "First Appellate Authority (FAA) under RTI Act, 2005"
+  }
+]

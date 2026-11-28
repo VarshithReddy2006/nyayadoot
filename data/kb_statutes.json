@@ -1,0 +1,42 @@
+[
+  {
+    "id": "statute_rti_2005",
+    "act": "Right to Information Act, 2005",
+    "section": "Section 6(1) & Section 7(1)",
+    "applicable_categories": ["rti_transparency", "pension_welfare", "civic_water_sanitation", "civic_electricity"],
+    "summary": "Entitles any citizen to request official records, file status, and action-taken reports from a Public Information Officer (PIO), who must respond within 30 days (48 hours if life or liberty is involved).",
+    "verified_source": "India Code — Act No. 22 of 2005"
+  },
+  {
+    "id": "statute_rtps",
+    "act": "State Right to Public Services (RTPS) Act",
+    "section": "Notified Service Delivery Timelines & First Appeal Provisions",
+    "applicable_categories": ["pension_welfare", "civic_water_sanitation"],
+    "summary": "Mandates time-bound delivery of notified citizen services (such as social security pensions, caste/income certificates, and municipal utilities) with accountability for unexplained delays.",
+    "verified_source": "State e-District / RTPS Citizen Charter"
+  },
+  {
+    "id": "statute_cpa_2019",
+    "act": "Consumer Protection Act, 2019",
+    "section": "Section 2(11) (Deficiency of Service) & Section 35 (District Commission)",
+    "applicable_categories": ["consumer_dispute"],
+    "summary": "Protects consumers against unfair trade practices, defective goods, overcharging, and deficiency in services, allowing complaints to be filed electronically via E-Daakhil.",
+    "verified_source": "India Code — Act No. 35 of 2019"
+  },
+  {
+    "id": "statute_electricity_2003",
+    "act": "Electricity Act, 2003",
+    "section": "Section 42(5) & Section 42(6) — CGRF & Ombudsman",
+    "applicable_categories": ["civic_electricity"],
+    "summary": "Requires every electricity distribution licensee to establish a Consumer Grievance Redressal Forum (CGRF) and provides escalation to an Electricity Ombudsman for unresolved supply or billing disputes.",
+    "verified_source": "India Code — Act No. 36 of 2003"
+  },
+  {
+    "id": "statute_cpgrams_charter",
+    "act": "CPGRAMS Citizen Grievance Redressal Framework",
+    "section": "DARPG Centralized Public Grievance Redress & Monitoring Guidelines",
+    "applicable_categories": ["pension_welfare", "civic_water_sanitation", "civic_electricity", "rti_transparency"],
+    "summary": "Provides a unified national grievance docket for citizens against Central and State departments, with a standard 21–30 day redressal tracking timeline.",
+    "verified_source": "Department of Administrative Reforms & Public Grievances (DARPG)"
+  }
+]
