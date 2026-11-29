@@ -142,6 +142,13 @@ interface AnalysisResult {
     copy_fields: Array<{ label: string; value: string }>;
     attachments: string[];
   };
+  voice_edit?: {
+    matched: boolean;
+    updated_field: string | null;
+    updated_value: string | null;
+  };
+  wispr_flow_mode?: boolean;
+  stt_source?: string;
 }
 
 interface AgentTurnResponse {
@@ -343,6 +350,10 @@ export default function App() {
   const [showDeptPicker, setShowDeptPicker] = useState(false);
   const [formFieldListening, setFormFieldListening] = useState<string | null>(null);
   const [syncingForm, setSyncingForm] = useState(false);
+  const [voiceEditInput, setVoiceEditInput] = useState("");
+  const [applyingVoiceEdit, setApplyingVoiceEdit] = useState(false);
+  const [voiceEditFeedback, setVoiceEditFeedback] = useState<string | null>(null);
+  const [wisprFlowMode, setWisprFlowMode] = useState(false);
 
   // Screen 3 controls
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -810,6 +821,45 @@ export default function App() {
     return chips.slice(0, 4);
   };
 
+  const resolveFieldLabel = (fieldKey: string): string => {
+    const deptMatch = activeDeptRef.current?.required_fields?.find((f) => f.key === fieldKey);
+    if (deptMatch?.label) return deptMatch.label;
+    const baseMatch = BASE_FORM_FIELDS.find((f) => f.key === fieldKey);
+    if (baseMatch?.label) return baseMatch.label;
+    return FIELD_CHIP_LABELS[fieldKey] || fieldKey.replace(/_/g, " ");
+  };
+
+  const extractCleanFieldValue = async (
+    fieldKey: string,
+    fieldLabel: string,
+    spokenAnswer: string,
+    language?: string
+  ): Promise<string> => {
+    const raw = spokenAnswer.trim();
+    if (!raw) return "";
+    try {
+      const res = await fetch("/api/extract-field", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          field_key: fieldKey,
+          spoken_answer: raw,
+          field_label: fieldLabel,
+          language: language || detectedLangRef.current || "auto",
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.value && String(data.value).trim()) {
+          return String(data.value).trim();
+        }
+      }
+    } catch {
+      // fallback to raw spoken answer
+    }
+    return raw;
+  };
+
   const callAnalyzeApi = async (opts: {
     userText: string;
     overrideLang?: string;
@@ -840,7 +890,13 @@ export default function App() {
     }
 
     if (currentQ && trimmed && !opts.forceDraftNow) {
-      updatedFacts = { ...updatedFacts, [currentQ.field]: trimmed };
+      const cleanVal = await extractCleanFieldValue(
+        currentQ.field,
+        currentQ.label,
+        trimmed,
+        langHint === "auto" ? undefined : langHint
+      );
+      updatedFacts = { ...updatedFacts, [currentQ.field]: cleanVal || trimmed };
       knownFactsRef.current = updatedFacts;
       setKnownFacts(updatedFacts);
       setActiveQuestion(null);
@@ -868,6 +924,7 @@ export default function App() {
         selected_department_id: chosenDept?.id || null,
         field_values: updatedFacts,
         skipClarify: Boolean(opts.forceDraftNow),
+        wispr_flow_mode: wisprFlowMode,
       }),
     });
 
@@ -1276,6 +1333,15 @@ export default function App() {
     }
   };
 
+  const applyFieldVoiceTranscript = async (fieldKey: string, rawSpeech: string) => {
+    const label = resolveFieldLabel(fieldKey);
+    const cleanVal = await extractCleanFieldValue(fieldKey, label, rawSpeech);
+    const nextVal = cleanVal || rawSpeech.trim();
+    if (!nextVal) return;
+    knownFactsRef.current = { ...knownFactsRef.current, [fieldKey]: nextVal };
+    setKnownFacts((prev) => ({ ...prev, [fieldKey]: nextVal }));
+  };
+
   const transcribeFieldAudio = async (fieldKey: string, blob: Blob, mime: string) => {
     try {
       const ext = mime.includes("mp4") ? "mp4" : mime.includes("wav") ? "wav" : "webm";
@@ -1286,7 +1352,7 @@ export default function App() {
       const data = await res.json();
       const txt = data.transcript ? String(data.transcript).trim() : "";
       if (txt) {
-        setKnownFacts((prev) => ({ ...prev, [fieldKey]: txt }));
+        await applyFieldVoiceTranscript(fieldKey, txt);
       } else {
         setStatusNote(data.message || "Could not catch speech for this field; please type.");
       }
@@ -1316,13 +1382,15 @@ export default function App() {
         speechTranscriptRef.current = "";
         fieldTargetRef.current = null;
         if (cancelSubmission) {
+          setFormFieldListening(null);
           setOrbState("idle");
           setLiveSpeechCaption("");
           return;
         }
         if (fieldTarget) {
+          setFormFieldListening(null);
           if (captured) {
-            setKnownFacts((prev) => ({ ...prev, [fieldTarget]: captured }));
+            void applyFieldVoiceTranscript(fieldTarget, captured);
           }
           setOrbState("idle");
           return;
@@ -1590,7 +1658,7 @@ export default function App() {
             setFormFieldListening(null);
             if (capturedField) {
               if (!captureCancelledRef.current && captured) {
-                setKnownFacts((prev) => ({ ...prev, [capturedField]: captured }));
+                void applyFieldVoiceTranscript(capturedField, captured);
               }
               setOrbState("idle");
               return;
@@ -1775,6 +1843,58 @@ export default function App() {
     setScreen("actions");
   };
 
+  const handleVoiceEditCommand = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cmd = voiceEditInput.trim();
+    if (!cmd || applyingVoiceEdit) return;
+    setApplyingVoiceEdit(true);
+    setVoiceEditFeedback(null);
+    const analyzeText =
+      narrativeRef.current ||
+      Object.values(knownFactsRef.current).filter(Boolean).join(", ") ||
+      "Citizen grievance";
+    try {
+      const res = await fetch("/api/voice-edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          command: cmd,
+          text: analyzeText,
+          language: detectedLangRef.current || analysis?.language || "en-IN",
+          selected_department_id: activeDeptRef.current?.id || null,
+          field_values: knownFactsRef.current,
+        }),
+      });
+      if (!res.ok) {
+        setVoiceEditFeedback("Could not apply quick edit right now. Please edit the field directly.");
+        return;
+      }
+      const data: AnalysisResult = await res.json();
+      const nextFacts: Record<string, string> = {
+        ...data.extracted_facts.fields,
+        ...knownFactsRef.current,
+      };
+      if (data.voice_edit?.matched && data.voice_edit.updated_field && data.voice_edit.updated_value) {
+        nextFacts[data.voice_edit.updated_field] = data.voice_edit.updated_value;
+        knownFactsRef.current = nextFacts;
+        setKnownFacts(nextFacts);
+        setAnalysis(data);
+        setActiveDepartment(data.department);
+        activeDeptRef.current = data.department;
+        setVoiceEditInput("");
+        setVoiceEditFeedback(
+          `✓ Updated ${resolveFieldLabel(data.voice_edit.updated_field)}: ${data.voice_edit.updated_value}`
+        );
+      } else {
+        setVoiceEditFeedback('Try: "Change location to Patna" or "Age ko 54 kar do".');
+      }
+    } catch {
+      setVoiceEditFeedback("Quick edit failed; please edit the field manually.");
+    } finally {
+      setApplyingVoiceEdit(false);
+    }
+  };
+
   const handleTypedSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const val = typedInput.trim();
@@ -1893,6 +2013,8 @@ export default function App() {
     setStatusNote(null);
     setLiveSpeechCaption("");
     setTypedInput("");
+    setVoiceEditInput("");
+    setVoiceEditFeedback(null);
   };
 
   const detectedHeaderLabel = detectedLang
@@ -2389,6 +2511,23 @@ export default function App() {
                   <span className="meta-label">{savedFactsCount} fields saved</span>
                 </div>
 
+                <form className="voice-edit-form" onSubmit={(e) => void handleVoiceEditCommand(e)}>
+                  <input
+                    type="text"
+                    value={voiceEditInput}
+                    onChange={(e) => setVoiceEditInput(e.target.value)}
+                    placeholder='Quick edit: e.g. "Change location to Gaya"'
+                    aria-label="Quick edit command"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!voiceEditInput.trim() || applyingVoiceEdit}
+                  >
+                    {applyingVoiceEdit ? "Applying..." : "Apply Edit"}
+                  </button>
+                </form>
+                {voiceEditFeedback && <p className="voice-edit-feedback">{voiceEditFeedback}</p>}
+
                 <div className="form-fields-stack">
                   {formFieldsList.map((f) => {
                     const val = knownFacts[f.key] || "";
@@ -2404,9 +2543,14 @@ export default function App() {
                             id={`form-${f.key}`}
                             value={val}
                             placeholder={f.placeholder || "Enter detail"}
-                            onChange={(e) =>
-                              setKnownFacts((prev) => ({ ...prev, [f.key]: e.target.value }))
-                            }
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setKnownFacts((prev) => {
+                                const next = { ...prev, [f.key]: nextVal };
+                                knownFactsRef.current = next;
+                                return next;
+                              });
+                            }}
                           />
                           <button
                             type="button"
@@ -2607,12 +2751,31 @@ export default function App() {
               </button>
             </div>
 
+            <div className="wispr-toggle-row">
+              <div className="wispr-toggle-copy">
+                <strong>⚡ Wispr Flow Dictation Mode</strong>
+                <span>Skips server STT &amp; treats dictated text directly</span>
+              </div>
+              <button
+                type="button"
+                className={`wispr-pill-toggle ${wisprFlowMode ? "active" : ""}`}
+                aria-pressed={wisprFlowMode}
+                onClick={() => setWisprFlowMode((prev) => !prev)}
+              >
+                {wisprFlowMode ? "ON" : "OFF"}
+              </button>
+            </div>
+
             <form className="sheet-type-form" onSubmit={handleTypedSubmit}>
               <textarea
                 rows={3}
                 value={typedInput}
                 onChange={(e) => setTypedInput(e.target.value)}
-                placeholder="Type your grievance or answer in any Indian language..."
+                placeholder={
+                  wisprFlowMode
+                    ? "Dictate with Wispr Flow or paste clean transcript..."
+                    : "Type your grievance or answer in any Indian language..."
+                }
               />
               <button
                 type="submit"

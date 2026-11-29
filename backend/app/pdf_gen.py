@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
@@ -11,7 +12,31 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+
+def _init_fonts() -> tuple[str, str, bool]:
+    """Register a Unicode TTF font if available on the host OS; else fall back to Helvetica."""
+    candidates = [
+        Path("C:/Windows/Fonts/Nirmala.ttf"),
+        Path("C:/Windows/Fonts/arialuni.ttf"),
+        Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+    ]
+    for path in candidates:
+        if path.exists():
+            try:
+                if "NyayaUnicode" not in pdfmetrics.getRegisteredFontNames():
+                    pdfmetrics.registerFont(TTFont("NyayaUnicode", str(path)))
+                return "NyayaUnicode", "NyayaUnicode", True
+            except Exception:
+                continue
+    return "Helvetica", "Helvetica-Bold", False
+
+
+_FONT_REG, _FONT_BOLD, _HAS_UNICODE_FONT = _init_fonts()
 
 
 TEMPLATE_TITLES: dict[str, tuple[str, str]] = {
@@ -97,7 +122,11 @@ FIELD_DISPLAY_LABELS: dict[str, str] = {
 
 
 def _safe(value: Any) -> str:
-    return escape(str(value or ""))
+    text = str(value or "")
+    if not _HAS_UNICODE_FONT:
+        text = text.replace("₹", "Rs. ").replace("☐", "[ ]").replace("•", "-")
+        text = text.encode("latin-1", errors="ignore").decode("latin-1")
+    return escape(text)
 
 
 def build_petition_pdf(payload: dict[str, Any]) -> bytes:
@@ -117,6 +146,7 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     title_style = ParagraphStyle(
         "NyayaTitle",
         parent=styles["Heading1"],
+        fontName=_FONT_BOLD,
         fontSize=14,
         leading=17,
         spaceAfter=3,
@@ -125,6 +155,7 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     sub_style = ParagraphStyle(
         "NyayaSub",
         parent=styles["Normal"],
+        fontName=_FONT_REG,
         fontSize=9,
         textColor=colors.HexColor("#475569"),
         spaceAfter=10,
@@ -132,6 +163,7 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     heading_style = ParagraphStyle(
         "NyayaH2",
         parent=styles["Heading2"],
+        fontName=_FONT_BOLD,
         fontSize=10.5,
         spaceBefore=9,
         spaceAfter=4,
@@ -140,6 +172,7 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     body_style = ParagraphStyle(
         "NyayaBody",
         parent=styles["Normal"],
+        fontName=_FONT_REG,
         fontSize=9.5,
         leading=13.5,
         spaceAfter=5,
@@ -147,6 +180,7 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     urgent_style = ParagraphStyle(
         "NyayaUrgent",
         parent=styles["Normal"],
+        fontName=_FONT_REG,
         fontSize=9.5,
         leading=13,
         textColor=colors.HexColor("#991B1B"),
@@ -259,13 +293,14 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     table_rows.append(["Target Official Portal", str(portal)])
     table_rows.append(["Escalation / Appellate Authority", str(escalation)])
 
-    tbl = Table(table_rows, colWidths=[58 * mm, 116 * mm])
+    tbl = Table([[_safe(c) for c in row] for row in table_rows], colWidths=[58 * mm, 116 * mm])
     tbl.setStyle(
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F1F5F9")),
                 ("TEXTCOLOR", (0, 0), (-1, -1), colors.HexColor("#0F172A")),
-                ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+                ("FONTNAME", (0, 0), (0, -1), _FONT_BOLD),
+                ("FONTNAME", (1, 0), (1, -1), _FONT_REG),
                 ("FONTSIZE", (0, 0), (-1, -1), 8.8),
                 ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -299,6 +334,28 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
                 f"<b>{_safe(details.get('police_station') or 'the concerned Police Station')}</b> to lodge an FIR under Section 173(1) BNSS, 2023, "
                 "which was refused. Therefore, this application is submitted to your good office u/s 173(4) BNSS, 2023:<br/><br/>"
                 f"{_safe(narrative)}",
+                body_style,
+            )
+        )
+    elif template == "consumer_edaakhil":
+        story.append(Paragraph("1. Facts of the Case, Cause of Action & Limitation", heading_style))
+        story.append(Paragraph(_safe(narrative), body_style))
+        story.append(
+            Paragraph(
+                f"<b>Cause of Action & Jurisdiction:</b> Deficiency in service / defective goods u/s 2(11) of the Consumer Protection Act, 2019 "
+                f"against <b>{_safe(details.get('company_name') or 'Opposite Party')}</b>. "
+                f"Complaint is within the 2-year limitation period under Section 69 (Incident/Purchase Date: {_safe(details.get('incident_date') or 'as stated')}).",
+                body_style,
+            )
+        )
+    elif template == "rbi_ombudsman":
+        story.append(Paragraph("1. Statement of Facts & 30-Day Bank Escalation Proof", heading_style))
+        story.append(Paragraph(_safe(narrative), body_style))
+        story.append(
+            Paragraph(
+                f"<b>RB-IOS 2021 Clause 10 Compliance:</b> Transaction Date: <b>{_safe(details.get('incident_date') or 'Not specified')}</b> · "
+                f"UTR/Ref: <b>{_safe(details.get('utr_number') or 'Not specified')}</b> · "
+                f"First Written Complaint to Bank: <b>{_safe(details.get('first_complaint_date') or 'Pending confirmation')}</b>.",
                 body_style,
             )
         )
