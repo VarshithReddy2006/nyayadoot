@@ -275,3 +275,289 @@ def test_agent_turn_gemini_multimodal_audio_single_call(
     assert data["user_transcript_local"] == "మా వీధిలో తాగునీరు రావడం లేదు"
     assert data["department"]["id"] == "dept_municipal_water"
     assert any(x["key"] == "duration" for x in data["newly_extracted"])
+
+
+def test_agent_turn_sarvam_audio_lid_llm_and_tts(
+    client: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SARVAM_API_KEY", "fake-sarvam-key")
+    # Even when GEMINI_API_KEY is also present, Sarvam handles STT + smart LLM by default
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-key")
+
+    health = client.get("/api/health").json()
+    assert health["sarvam_configured"] is True
+    assert health["active_llm_provider"] == "sarvam"
+    assert health["active_stt_provider"] == "sarvam"
+
+    class _FakeResp:
+        def __init__(self, body: dict[str, Any]) -> None:
+            self._raw = json.dumps(body).encode("utf-8")
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self) -> "_FakeResp":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+    called_urls: list[str] = []
+
+    def _fake_urlopen(req: Any, timeout: int = 15) -> _FakeResp:
+        url = req.full_url
+        called_urls.append(url)
+        assert req.get_header("Api-subscription-key") == "fake-sarvam-key"
+        if url.endswith("/speech-to-text"):
+            body_bytes = req.data or b""
+            assert b"saaras:v4" in body_bytes
+            assert b"unknown" in body_bytes
+            return _FakeResp(
+                {
+                    "transcript": "எங்கள் தெருவில் குடிநீர் வரவில்லை 2 weeks ஆகிறது",
+                    "language_code": "ta-IN",
+                    "language_probability": 0.97,
+                }
+            )
+        if url.endswith("/v1/chat/completions"):
+            payload = json.loads((req.data or b"{}").decode("utf-8"))
+            assert payload["model"] == "sarvam-105b"
+            return _FakeResp(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "<think>Detecting Tamil water grievance</think>\n"
+                                + json.dumps(
+                                    {
+                                        "detected_language": "ta-IN",
+                                        "user_transcript_local": "எங்கள் தெருவில் குடிநீர் வரவில்லை 2 weeks ஆகிறது",
+                                        "user_transcript_en": "Drinking water has not come to our street for 2 weeks",
+                                        "department_id": "dept_municipal_water",
+                                        "confidence": 0.95,
+                                        "needs_disambiguation": False,
+                                        "alternate_department_ids": [],
+                                        "extracted_fields": {"duration": "2 weeks"},
+                                        "reply_local": "உங்கள் குடிநீர் பிரச்சனை புரிகிறது. உங்கள் முழுப் பெயர் என்ன?",
+                                        "reply_en": "I understand your drinking water issue. What is your full name?",
+                                        "ready_to_draft": False,
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                }
+            )
+        if url.endswith("/text-to-speech"):
+            payload = json.loads((req.data or b"{}").decode("utf-8"))
+            assert payload["target_language_code"] == "ta-IN"
+            assert payload["model"] == "bulbul:v4-flash"
+            return _FakeResp({"audios": ["UklGRiQAAABXQVZF"]})
+        raise AssertionError(f"Unexpected URL called: {url}")
+
+    monkeypatch.setattr(extractor.urllib.request, "urlopen", _fake_urlopen)
+
+    audio_bytes = b"RIFF" + (b"\x00" * 600)
+    res = client.post(
+        "/api/agent/turn",
+        data={"language": "auto", "history": "[]", "known_facts": "{}"},
+        files={"audio": ("voice.webm", io.BytesIO(audio_bytes), "audio/webm")},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["analysis_engine"] == "sarvam"
+    assert data["stt_engine"] == "sarvam"
+    assert data["detected_language"] == "ta-IN"
+    assert data["department"]["id"] == "dept_municipal_water"
+    assert any(x["key"] == "duration" for x in data["newly_extracted"])
+    assert "பெயர்" in data["reply_local"]
+    assert any(u.endswith("/speech-to-text") for u in called_urls)
+    assert any(u.endswith("/v1/chat/completions") for u in called_urls)
+
+    tts_res = client.post("/api/tts", json={"text": data["reply_local"], "language": "ta-IN"})
+    assert tts_res.status_code == 200
+    assert tts_res.headers["content-type"] == "audio/wav"
+    assert tts_res.content.startswith(b"RIFF")
+
+
+def test_agent_turn_sarvam_text_lid_recognizes_language_and_replies_smartly(
+    client: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SARVAM_API_KEY", "fake-sarvam-key")
+
+    class _FakeResp:
+        def __init__(self, body: dict[str, Any]) -> None:
+            self._raw = json.dumps(body).encode("utf-8")
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self) -> "_FakeResp":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+    seen_endpoints: list[str] = []
+
+    def _fake_urlopen(req: Any, timeout: int = 15) -> _FakeResp:
+        url = req.full_url
+        seen_endpoints.append(url)
+        if url.endswith("/text-lid"):
+            return _FakeResp({"request_id": "req-1", "language_code": "mr-IN", "script_code": "Latn"})
+        if url.endswith("/v1/chat/completions"):
+            return _FakeResp(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "detected_language": "mr-IN",
+                                        "user_transcript_local": "Majhi vidhwa pension 4 mahine pasun band aahe",
+                                        "user_transcript_en": "My widow pension has been stopped for 4 months",
+                                        "department_id": "dept_social_welfare",
+                                        "confidence": 0.93,
+                                        "needs_disambiguation": False,
+                                        "alternate_department_ids": [],
+                                        "extracted_fields": {"duration": "4 months"},
+                                        "reply_local": "तुमची पेन्शन अडचण मला समजली आहे. तुमचे पूर्ण नाव सांगाल का?",
+                                        "reply_en": "I understand your pension issue. Could you share your full name?",
+                                        "ready_to_draft": False,
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                }
+            )
+        raise AssertionError(f"Unexpected URL called: {url}")
+
+    monkeypatch.setattr(extractor.urllib.request, "urlopen", _fake_urlopen)
+
+    res = client.post(
+        "/api/agent/turn",
+        json={
+            "text": "Majhi vidhwa pension 4 mahine pasun band aahe",
+            "language": "auto",
+            "history": [],
+            "known_facts": {},
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["analysis_engine"] == "sarvam"
+    assert data["detected_language"] == "mr-IN"
+    assert data["department"]["id"] == "dept_social_welfare"
+    assert "तुमचे पूर्ण नाव" in data["reply_local"]
+    assert any(u.endswith("/text-lid") for u in seen_endpoints)
+    assert any(u.endswith("/v1/chat/completions") for u in seen_endpoints)
+
+
+def test_welcome_history_never_corrupts_age_and_vod_duration_regressions(client: Any) -> None:
+    # 1. Welcome message containing the word "language" must NOT match "age" in slot extraction,
+    #    "3 days" duration must NOT fabricate a random transaction date, and "VOD No. 14" -> "Ward No. 14".
+    res = client.post(
+        "/api/agent/turn",
+        json={
+            "text": "Mere locality mein paani nahi aa raha hai 3 days se, VOD No. 14 mein complaint lodge karna hai",
+            "language": "auto",
+            "history": [
+                {
+                    "role": "agent",
+                    "text_local": "नमस्ते! मैं न्यायदूत हूँ।",
+                    "text_en": "Hello! I am NyayaDoot. Tell me what problem you're facing in any Indian language.",
+                }
+            ],
+            "known_facts": {},
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["department"]["id"] == "dept_municipal_water"
+    assert "age" not in data["known_facts"]
+    assert "incident_date" not in data["known_facts"]
+    assert data["known_facts"]["duration"] == "3 days"
+    assert data["known_facts"]["location"] == "Ward No. 14"
+    assert extractor._strip_field_filler_local("age", "mere locality mein paani nahi aa raha hai") == ""
+
+
+def test_name_filler_stripping_and_ward_name_extraction(
+    client: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert extractor._strip_field_filler_local("complainant_name", "my name is Mukesh") == "Mukesh"
+    assert extractor._strip_field_filler_local("complainant_name", "Yes, my name is mukesh") == "Mukesh"
+    assert extractor._strip_field_filler_local("complainant_name", "माई नेम इज़ मुकेश") == "मुकेश"
+    assert extractor._strip_field_filler_local("location", "Ward 14") == "Ward 14"
+    assert extractor._strip_field_filler_local("location", "My ward is Kukatpally Ward 14") == "Kukatpally Ward 14"
+    assert extractor._extract_location("Water problem in Ward No. 14, Kukatpally") == "Ward No. 14, Kukatpally"
+    assert extractor._extract_location("Banjara Hills ward mein paani nahi aa raha") == "Banjara Hills Ward"
+    assert extractor._extract_location("word number 14") == "Ward No. 14"
+
+    # Even if an LLM echoes "my name is Mukesh" in extracted_fields, run_agent_turn sanitizes it to "Mukesh"
+    monkeypatch.setenv("SARVAM_API_KEY", "fake-sarvam-key")
+
+    class _FakeResp:
+        def __init__(self, body: dict[str, Any]) -> None:
+            self._raw = json.dumps(body).encode("utf-8")
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self) -> "_FakeResp":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+    def _fake_urlopen(req: Any, timeout: int = 15) -> _FakeResp:
+        if req.full_url.endswith("/text-lid"):
+            return _FakeResp({"language_code": "en-IN", "script_code": "Latn"})
+        if req.full_url.endswith("/v1/chat/completions"):
+            return _FakeResp(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "detected_language": "hi-IN",
+                                        "user_transcript_local": "My name is Mukesh",
+                                        "user_transcript_en": "My name is Mukesh",
+                                        "department_id": "dept_municipal_water",
+                                        "confidence": 0.9,
+                                        "needs_disambiguation": False,
+                                        "alternate_department_ids": [],
+                                        "extracted_fields": {"complainant_name": "my name is mukesh"},
+                                        "reply_local": "धन्यवाद मुकेश जी। कृपया अपनी उम्र बताएं।",
+                                        "reply_en": "Thank you Mukesh. Please share your age.",
+                                        "ready_to_draft": False,
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                }
+            )
+        raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+    monkeypatch.setattr(extractor.urllib.request, "urlopen", _fake_urlopen)
+
+    res = client.post(
+        "/api/agent/turn",
+        json={
+            "text": "My name is Mukesh",
+            "language": "auto",
+            "history": [
+                {"role": "user", "text_local": "Mere ghar paani nahi aa raha"},
+                {"role": "agent", "text_local": "What is your name?", "text_en": "What is your name?"},
+            ],
+            "known_facts": {},
+            "selected_department_id": "dept_municipal_water",
+        },
+    )
+    assert res.status_code == 200
+    assert res.json()["known_facts"]["complainant_name"] == "Mukesh"

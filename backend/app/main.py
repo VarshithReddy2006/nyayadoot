@@ -37,6 +37,7 @@ from .extractor import (
     LANGUAGE_PROMPTS,
     analyze_grievance,
     extract_single_field,
+    get_active_providers,
     parse_voice_edit_command,
     run_agent_turn,
     synthesize_speech_bytes,
@@ -194,14 +195,18 @@ def health() -> dict[str, Any]:
         bool(os.getenv(k))
         for k in ("GROQ_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "SARVAM_API_KEY")
     )
+    active = get_active_providers()
     return {
         "status": "ok",
         "app": "NyayaDoot",
         "version": "0.4.0",
         "mode": "cloud-ai-enhanced" if has_key else "local-verified-kb",
         "key_configured": has_key,
+        "sarvam_configured": bool(os.getenv("SARVAM_API_KEY", "").strip()),
+        "active_llm_provider": active["llm"],
+        "active_stt_provider": active["stt"],
         "key_message": (
-            "Cloud AI key detected"
+            f"Cloud AI active ({active['llm']} / {active['stt']})"
             if has_key
             else "Local verified KB mode (zero keys required)"
         ),
