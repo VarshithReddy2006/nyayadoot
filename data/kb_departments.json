@@ -29,7 +29,19 @@
       "पेंशन": 4,
       "विधवा": 4,
       "वृद्धा": 4,
-      "विकलांग": 4
+      "विकलांग": 4,
+      "पेन्शन": 4,
+      "निवृत्तीवेतन": 4,
+      "বয়স্ক ভাতা": 4,
+      "পেনশন": 4,
+      "বিধবা ভাতা": 4,
+      "పెన్షన్": 4,
+      "పింఛను": 4,
+      "వితంతు పెన్షన్": 4,
+      "ஓய்வூதியம்": 4,
+      "ಪಿಂಚಣಿ": 4,
+      "बिरिधा": 4,
+      "विधवा पेंसन": 4
     },
     "required_fields": [
       {
@@ -62,7 +74,11 @@
       "Copy of Aadhaar Card & Bank Passbook (showing last credited installment)",
       "Pension Sanction Order / Beneficiary ID slip",
       "e-KYC acknowledgement receipt (if completed)"
-    ]
+    ],
+    "helpline": {
+      "number": "1800-11-4000",
+      "label": "CPGRAMS / Social Welfare Helpline"
+    }
   },
   {
     "id": "dept_municipal_water",
@@ -79,6 +95,8 @@
     "portal_description_limit": 2000,
     "weighted_keywords": {
       "water": 3,
+      "water supply": 5,
+      "water problem": 5,
       "paani": 4,
       "pani": 4,
       "jal": 4,
@@ -98,7 +116,31 @@
       "पानी": 4,
       "जल": 4,
       "नाली": 4,
-      "कचरा": 4
+      "कचरा": 4,
+      "నీళ్ళు": 4,
+      "త్రాగునీరు": 4,
+      "కాలువ": 4,
+      "చెత్త": 4,
+      "మంచి నీరు": 4,
+      "neellu": 4,
+      "manchi neellu": 4,
+      "জল": 4,
+      "পানীয় জল": 4,
+      "নর্দমা": 4,
+      "ময়লা": 4,
+      "पाणी": 4,
+      "तुंबलेली गटार": 4,
+      "दूषित पाणी": 4,
+      "गळती": 4,
+      "தண்ணீர்": 4,
+      "குடிநீர்": 4,
+      "சாக்கடை": 4,
+      "tanni": 4,
+      "thanni": 4,
+      "ನೀರು": 4,
+      "ಕುಡಿಯುವ ನೀರು": 4,
+      "मोरी": 4,
+      "कचड़ा": 4
     },
     "required_fields": [
       {
@@ -123,7 +165,11 @@
     "attachments": [
       "Geo-tagged photos or short video of leakage / sewage / garbage spot",
       "Previous municipal complaint number (if any)"
-    ]
+    ],
+    "helpline": {
+      "number": "155304",
+      "label": "Municipal Water & Civic Helpline"
+    }
   },
   {
     "id": "dept_electricity",
@@ -153,7 +199,25 @@
       "bill": 2,
       "बिजली": 4,
       "मीटर": 4,
-      "ट्रांसफार्मर": 4
+      "ट्रांसफार्मर": 4,
+      "కరెంట్": 4,
+      "విద్యుత్": 4,
+      "మీటర్": 4,
+      "ట్రాన్స్‌ఫార్మర్": 4,
+      "ట్రాన్స్ఫార్మర్": 4,
+      "current bill": 4,
+      "বিদ্যুৎ": 4,
+      "মিটার": 4,
+      "ট্রান্সফরমার": 4,
+      "वीज": 4,
+      "वीज बिल": 4,
+      "ट्रान्सफॉर्मर": 4,
+      "மின்சாரம்": 4,
+      "மின் கட்டணம்": 4,
+      "ವಿದ್ಯುತ್": 4,
+      "ಕರೆಂಟ್": 4,
+      "बत्ती": 3,
+      "तार टूटल": 4
     },
     "required_fields": [
       {
@@ -185,7 +249,11 @@
       "Copy of latest Electricity Bill showing Consumer / CA Number",
       "Photo of meter reading or damaged transformer/pole",
       "DISCOM helpline / local complaint docket number (if lodged)"
-    ]
+    ],
+    "helpline": {
+      "number": "1912",
+      "label": "DISCOM / Electricity Fault Helpline"
+    }
   },
   {
     "id": "dept_consumer",
@@ -216,7 +284,22 @@
       "service": 2,
       "सामान": 3,
       "रिफंड": 3,
-      "वारंटी": 4
+      "वारंटी": 4,
+      "కన్స్యూమర్": 4,
+      "వాపసు": 3,
+      "లోపభూయిష్ట": 4,
+      "వారంటీ": 4,
+      "পণ্য": 4,
+      "ফেরত": 3,
+      "ওয়ারেন্টি": 4,
+      "ক্রেতা": 4,
+      "ग्राहक": 4,
+      "खराब माल": 4,
+      "परतावा": 3,
+      "நுகர்வோர்": 4,
+      "பொருள்": 3,
+      "ಗ್ರಾಹಕ": 4,
+      "घटिया सामान": 4
     },
     "required_fields": [
       {
@@ -248,7 +331,11 @@
       "Tax Invoice / Purchase Bill / Order Confirmation receipt",
       "Payment proof (UPI / Card / Netbanking receipt)",
       "Screenshots of chats or emails requesting refund/replacement"
-    ]
+    ],
+    "helpline": {
+      "number": "1915",
+      "label": "National Consumer Helpline (NCH)"
+    }
   },
   {
     "id": "dept_rti_general",
@@ -275,7 +362,16 @@
       "file status": 3,
       "transparency": 3,
       "सूचना का अधिकार": 5,
-      "आरटीआई": 5
+      "आरटीआई": 5,
+      "సమాచార హక్కు": 5,
+      "ఆర్టీఐ": 5,
+      "তথ্য অধিকার": 5,
+      "আরটিআই": 5,
+      "माहिती अधिकार": 5,
+      "தகவல் அறியும் உரிமை": 5,
+      "ಮಾಹಿತಿ ಹಕ್ಕು": 5,
+      "जानकारी के अधिकार": 5,
+      "सरकारी कागज": 4
     },
     "required_fields": [
       {
@@ -301,7 +397,11 @@
       "IPO / Online RTI Fee Receipt of ₹10 (exempt for BPL cardholders)",
       "BPL Certificate copy (if claiming RTI fee exemption)",
       "Reference copy of earlier representation (if seeking action-taken status)"
-    ]
+    ],
+    "helpline": {
+      "number": "1800-11-4000",
+      "label": "CPGRAMS / RTI Guidance Helpline"
+    }
   },
   {
     "id": "dept_rbi_banking",
@@ -340,7 +440,23 @@
       "बैंक": 4,
       "यूपीआई": 3,
       "लोन": 4,
-      "ईएमआई": 5
+      "ईएमआई": 5,
+      "బ్యాంక్": 4,
+      "ఖాతా": 3,
+      "యూపీఐ": 3,
+      "లోన్": 4,
+      "ব্যাংক": 4,
+      "অ্যাকাউন্ট": 3,
+      "ঋণ": 4,
+      "बँक": 4,
+      "कर्ज": 4,
+      "खाते": 3,
+      "வங்கி": 4,
+      "கடன்": 4,
+      "ಬ್ಯಾಂಕ್": 4,
+      "ಸಾಲ": 4,
+      "पैसा कट गइल": 4,
+      "बैंक खाता": 4
     },
     "required_fields": [
       {
@@ -372,7 +488,11 @@
       "Bank / UPI statement highlighting disputed debit & UTR number",
       "Copy of written complaint submitted to Bank Branch / Nodal Officer",
       "Bank's rejection reply or proof that 30 days elapsed without resolution"
-    ]
+    ],
+    "helpline": {
+      "number": "14448",
+      "label": "RBI Integrated Ombudsman Enquiry"
+    }
   },
   {
     "id": "dept_cyber_crime",
@@ -415,7 +535,24 @@
       "ठगी": 5,
       "धोखा": 4,
       "स्कैम": 5,
-      "ओटीपी": 5
+      "ओटीपी": 5,
+      "మోసం": 4,
+      "సైబర్": 5,
+      "స్కామ్": 5,
+      "ఓటీపీ": 5,
+      "లింక్": 4,
+      "সাইবার": 5,
+      "প্রতারণা": 5,
+      "জালিয়াতি": 5,
+      "सायबर": 5,
+      "फसवणूक": 5,
+      "बनावट लिंक": 5,
+      "மோசடி": 5,
+      "சைபர்": 5,
+      "ಸೈಬರ್": 5,
+      "ವಂಚನೆ": 5,
+      "ठगाई": 5,
+      "फर्जी कॉल": 5
     },
     "required_fields": [
       {
@@ -447,7 +584,11 @@
       "Screenshots of fraudulent UPI/Bank SMS alerts and Transaction IDs",
       "Screenshot of scammer's phone number, WhatsApp chat, or phishing URL",
       "1930 Cyber Helpline Acknowledgement Number (if already called)"
-    ]
+    ],
+    "helpline": {
+      "number": "1930",
+      "label": "National Cyber Crime Helpline"
+    }
   },
   {
     "id": "dept_pds_ration",
@@ -478,7 +619,23 @@
       "राशन": 5,
       "कोटेदार": 5,
       "डीलर": 4,
-      "अनाज": 4
+      "अनाज": 4,
+      "రేషన్": 5,
+      "డీలర్": 4,
+      "బియ్యం": 4,
+      "సరుకులు": 4,
+      "রেশন": 5,
+      "ডিলার": 4,
+      "চাল": 3,
+      "रेशन": 5,
+      "स्वस्त धान्य": 5,
+      "ரேஷன்": 5,
+      "அரிசி": 3,
+      "ರೇಷನ್": 5,
+      "ಪಡಿತರ": 5,
+      "गल्ला": 4,
+      "कोटा": 4,
+      "चावल": 3
     },
     "required_fields": [
       {
@@ -503,7 +660,11 @@
     "attachments": [
       "Copy of Ration Card (AAY / PHH / Antyodaya)",
       "e-POS machine receipt or video/witness note of quota denial/under-weighment"
-    ]
+    ],
+    "helpline": {
+      "number": "1967",
+      "label": "NFSA / Ration PDS Toll-Free Helpline"
+    }
   },
   {
     "id": "dept_mgnrega_labour",
@@ -535,7 +696,24 @@
       "मनरेगा": 5,
       "मजदूरी": 5,
       "जॉब कार्ड": 5,
-      "ठेकेदार": 4
+      "ठेकेदार": 4,
+      "కూలి": 5,
+      "జాబ్ కార్డ్": 5,
+      "ఉపాధి హామీ": 5,
+      "జీతం": 4,
+      "মজুরি": 5,
+      "মনরেগা": 5,
+      "জব কার্ড": 5,
+      "বেতন": 4,
+      "रोजगार हमी": 5,
+      "मजुरी": 5,
+      "पगार": 4,
+      "கூலி": 5,
+      "வேலை அட்டை": 5,
+      "ಕೂಲಿ": 5,
+      "ಉದ್ಯೋಗ ಖಾತ್ರಿ": 5,
+      "मजूरी": 5,
+      "काम के पैसा": 5
     },
     "required_fields": [
       {
@@ -561,7 +739,11 @@
       "Copy of MGNREGA Job Card or Employment / Muster Roll record",
       "Bank Passbook showing non-receipt of wage DBT",
       "Attendance / Work demand receipt (if available)"
-    ]
+    ],
+    "helpline": {
+      "number": "1800-11-2063",
+      "label": "MGNREGA / Labour SAMADHAN Helpline"
+    }
   },
   {
     "id": "dept_police_fir",
@@ -595,7 +777,22 @@
       "थाना": 5,
       "पुलिस": 5,
       "एफआईआर": 5,
-      "रिपोर्ट नहीं लिखी": 5
+      "रिपोर्ट नहीं लिखी": 5,
+      "పోలీస్": 5,
+      "ఎఫ్ఐఆర్": 5,
+      "ఫిర్యాదు": 3,
+      "পুলিশ": 5,
+      "থানা": 5,
+      "এফআইআর": 5,
+      "पोलीस": 5,
+      "पोलीस ठाणे": 5,
+      "तक्रार": 3,
+      "காவல்": 5,
+      "போலீஸ்": 5,
+      "ಪೊಲೀಸ್": 5,
+      "ಠಾಣೆ": 5,
+      "थाना में": 4,
+      "रपट": 4
     },
     "required_fields": [
       {
@@ -628,7 +825,11 @@
       "Copy of original written complaint submitted to the SHO / Police Station",
       "Speed Post / Registered Post receipt (mandatory proof u/s 173(4) BNSS)",
       "Medical / Injury / Photo / Witness evidence related to the incident"
-    ]
+    ],
+    "helpline": {
+      "number": "112",
+      "label": "Emergency Police Assistance"
+    }
   },
   {
     "id": "dept_health_pmjay",
@@ -663,7 +864,21 @@
       "14555": 5,
       "आयुष्मान": 5,
       "अस्पताल": 5,
-      "इलाज": 4
+      "इलाज": 4,
+      "ఆసుపత్రి": 5,
+      "ఆయుష్మాన్": 5,
+      "వైద్యం": 4,
+      "చికిత్స": 4,
+      "হাসপাতাল": 5,
+      "আয়ুষ্মান": 5,
+      "চিকিৎসা": 4,
+      "रुग्णालय": 5,
+      "उपचार": 4,
+      "மருத்துவமனை": 5,
+      "சிகிச்சை": 4,
+      "ಆಸ್ಪತ್ರೆ": 5,
+      "ಚಿಕಿತ್ಸೆ": 4,
+      "दवाई": 3
     },
     "required_fields": [
       {
@@ -689,7 +904,11 @@
       "Copy of Ayushman Bharat (PM-JAY) Golden Card",
       "Hospital admission slip, discharge summary, and itemized cash receipts demanded",
       "Prescription or diagnostic reports"
-    ]
+    ],
+    "helpline": {
+      "number": "14555",
+      "label": "Ayushman Bharat PM-JAY Helpline"
+    }
   },
   {
     "id": "dept_edistrict_rtps",
@@ -724,7 +943,23 @@
       "आय": 4,
       "निवास": 5,
       "प्रमाण पत्र": 5,
-      "दाखिल खारिज": 5
+      "दाखिल खारिज": 5,
+      "సర్టిఫికెట్": 5,
+      "కుల ధృవీకరణ": 5,
+      "ఆదాయం": 4,
+      "నివాసం": 4,
+      "সার্টিফিকেট": 5,
+      "জাতিগত": 5,
+      "दाखला": 5,
+      "उत्पन्न दाखला": 5,
+      "रहिवासी दाखला": 5,
+      "जात प्रमाणपत्र": 5,
+      "சான்றிதழ்": 5,
+      "சாதி சான்றிதழ்": 5,
+      "ಪ್ರಮಾಣಪತ್ರ": 5,
+      "ಜಾತಿ ಪ್ರಮಾಣ": 5,
+      "निवास परमान": 5,
+      "जात प्रमाण": 5
     },
     "required_fields": [
       {
@@ -756,6 +991,10 @@
       "Copy of e-District / RTPS Application Acknowledgement Receipt",
       "Identity & Residence Proof submitted with original application",
       "Status screenshot from State e-District portal showing pending stage"
-    ]
+    ],
+    "helpline": {
+      "number": "1800-11-4000",
+      "label": "CPGRAMS / State RTPS Helpline"
+    }
   }
 ]

@@ -22,6 +22,7 @@ def _init_fonts() -> tuple[str, str, bool]:
     candidates = [
         Path("C:/Windows/Fonts/Nirmala.ttf"),
         Path("C:/Windows/Fonts/arialuni.ttf"),
+        Path("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"),
         Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
         Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     ]
@@ -37,6 +38,67 @@ def _init_fonts() -> tuple[str, str, bool]:
 
 
 _FONT_REG, _FONT_BOLD, _HAS_UNICODE_FONT = _init_fonts()
+
+
+def _active_char_widths() -> dict[int, float] | None:
+    if not _HAS_UNICODE_FONT:
+        return None
+    try:
+        font = pdfmetrics.getFont(_FONT_REG)
+        return getattr(getattr(font, "face", None), "charWidths", None)
+    except Exception:
+        return None
+
+
+_FONT_CHAR_WIDTHS = _active_char_widths()
+
+
+_INDIC_BLOCKS: tuple[int, ...] = (
+    0x0900,  # Devanagari
+    0x0980,  # Bengali / Assamese
+    0x0A00,  # Gurmukhi
+    0x0A80,  # Gujarati
+    0x0B00,  # Odia
+    0x0B80,  # Tamil
+    0x0C00,  # Telugu
+    0x0C80,  # Kannada
+    0x0D00,  # Malayalam
+)
+
+_BRAHMIC_OFFSETS: dict[int, str] = {
+    0x02: "n", 0x03: "h",
+    0x05: "a", 0x06: "aa", 0x07: "i", 0x08: "ee", 0x09: "u", 0x0A: "oo",
+    0x0B: "ri", 0x0F: "e", 0x10: "ai", 0x13: "o", 0x14: "au",
+    0x15: "k", 0x16: "kh", 0x17: "g", 0x18: "gh", 0x19: "ng",
+    0x1A: "ch", 0x1B: "chh", 0x1C: "j", 0x1D: "jh", 0x1E: "ny",
+    0x1F: "t", 0x20: "th", 0x21: "d", 0x22: "dh", 0x23: "n",
+    0x24: "t", 0x25: "th", 0x26: "d", 0x27: "dh", 0x28: "n", 0x29: "n",
+    0x2A: "p", 0x2B: "ph", 0x2C: "b", 0x2D: "bh", 0x2E: "m",
+    0x2F: "y", 0x30: "r", 0x31: "r", 0x32: "l", 0x33: "l", 0x34: "zh", 0x35: "v",
+    0x36: "sh", 0x37: "sh", 0x38: "s", 0x39: "h",
+    0x3E: "aa", 0x3F: "i", 0x40: "ee", 0x41: "u", 0x42: "oo",
+    0x43: "ri", 0x46: "e", 0x47: "e", 0x48: "ai", 0x4A: "o", 0x4B: "o", 0x4C: "au",
+    0x4D: "", 0x5C: "r", 0x5D: "rh", 0x64: ".", 0x65: ".",
+    0x66: "0", 0x67: "1", 0x68: "2", 0x69: "3", 0x6A: "4",
+    0x6B: "5", 0x6C: "6", 0x6D: "7", 0x6E: "8", 0x6F: "9",
+}
+
+
+def _indic_offset(ch: str) -> int | None:
+    cp = ord(ch)
+    for base in _INDIC_BLOCKS:
+        if base <= cp <= base + 0x7F:
+            return cp - base
+    return None
+
+
+def _font_supports(ch: str) -> bool:
+    cp = ord(ch)
+    if cp < 128:
+        return True
+    if not _HAS_UNICODE_FONT or not _FONT_CHAR_WIDTHS:
+        return False
+    return cp in _FONT_CHAR_WIDTHS
 
 
 TEMPLATE_TITLES: dict[str, tuple[str, str]] = {
@@ -92,6 +154,7 @@ TEMPLATE_TITLES: dict[str, tuple[str, str]] = {
 
 FIELD_DISPLAY_LABELS: dict[str, str] = {
     "complainant_name": "Complainant / Applicant Name",
+    "age": "Applicant Age",
     "location": "Location / Ward / District",
     "duration": "Pending Duration",
     "amount": "Disputed / Claim Amount",
@@ -122,11 +185,45 @@ FIELD_DISPLAY_LABELS: dict[str, str] = {
 
 
 def _safe(value: Any) -> str:
-    text = str(value or "")
-    if not _HAS_UNICODE_FONT:
-        text = text.replace("₹", "Rs. ").replace("☐", "[ ]").replace("•", "-")
-        text = text.encode("latin-1", errors="ignore").decode("latin-1")
-    return escape(text)
+    """Normalize unsupported glyphs & transliterate Indic text cleanly so zero missing boxes appear."""
+    text = (
+        str(value or "")
+        .replace("₹", "Rs. ")
+        .replace("☐", "[ ]")
+        .replace("•", "-")
+        .replace("–", "-")
+        .replace("—", "-")
+        .replace("·", "|")
+    )
+    out: list[str] = []
+    prev_was_consonant = False
+    for ch in text:
+        if ord(ch) < 128 or _font_supports(ch):
+            out.append(ch)
+            prev_was_consonant = False
+            continue
+        off = _indic_offset(ch)
+        if off is not None:
+            mapped = _BRAHMIC_OFFSETS.get(off, "")
+            is_matra_or_virama = 0x3E <= off <= 0x4D
+            if is_matra_or_virama and prev_was_consonant and out and out[-1].endswith("a"):
+                out[-1] = out[-1][:-1]
+            if 0x15 <= off <= 0x39:
+                out.append(mapped + "a")
+                prev_was_consonant = True
+            else:
+                if mapped:
+                    out.append(mapped)
+                prev_was_consonant = False
+        else:
+            prev_was_consonant = False
+            try:
+                ch.encode("latin-1")
+                if not _HAS_UNICODE_FONT:
+                    out.append(ch)
+            except UnicodeEncodeError:
+                pass
+    return escape("".join(out))
 
 
 def build_petition_pdf(payload: dict[str, Any]) -> bytes:
@@ -216,7 +313,7 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     story.append(Paragraph(_safe(doc_title), title_style))
     story.append(
         Paragraph(
-            f"{_safe(doc_subtitle)} · Date: {today} · Drafted via NyayaDoot",
+            f"{_safe(doc_subtitle)} | Date: {today} | Drafted via NyayaDoot",
             sub_style,
         )
     )
@@ -274,16 +371,20 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     story.append(Spacer(1, 5))
 
     # Particulars table combining core & department-specific extracted facts
+    age = details.get("age") or payload.get("age")
     table_rows: list[list[str]] = [
         ["Complainant / Applicant", str(complainant)],
-        ["Location / Jurisdiction", str(location)],
     ]
+    if age:
+        age_str = str(age).strip()
+        table_rows.append(["Applicant Age", f"{age_str} years" if age_str.isdigit() else age_str])
+    table_rows.append(["Location / Jurisdiction", str(location)])
     if duration and duration != "Not specified":
         table_rows.append(["Pending Duration", str(duration)])
     if amount and amount != "N/A":
         table_rows.append(["Financial / Claim Amount", str(amount)])
 
-    skip_keys = {"complainant_name", "location", "duration", "amount"}
+    skip_keys = {"complainant_name", "age", "location", "duration", "amount"}
     for key, val in details.items():
         if key in skip_keys or not val:
             continue
@@ -314,7 +415,7 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
         story.append(Paragraph("1. Particulars of Information Sought (Section 6(1) RTI Act, 2005)", heading_style))
         story.append(
             Paragraph(
-                f"<b>Concerned Public Authority:</b> {_safe(details.get('target_authority') or dept_name)}<br/>"
+                f"<b>Concerned Public Authority (PIO):</b> {_safe(details.get('target_authority') or dept_name)}<br/>"
                 f"<b>Details / Records Requested:</b> {_safe(narrative)}",
                 body_style,
             )
@@ -353,9 +454,87 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
         story.append(Paragraph(_safe(narrative), body_style))
         story.append(
             Paragraph(
-                f"<b>RB-IOS 2021 Clause 10 Compliance:</b> Transaction Date: <b>{_safe(details.get('incident_date') or 'Not specified')}</b> · "
-                f"UTR/Ref: <b>{_safe(details.get('utr_number') or 'Not specified')}</b> · "
+                f"<b>RB-IOS 2021 Clause 10 Compliance:</b> Bank/Entity: <b>{_safe(details.get('bank_name') or 'Concerned Bank/NBFC')}</b> | "
+                f"Transaction Date: <b>{_safe(details.get('incident_date') or 'Not specified')}</b> | "
+                f"UTR/Ref: <b>{_safe(details.get('utr_number') or 'Not specified')}</b> | "
                 f"First Written Complaint to Bank: <b>{_safe(details.get('first_complaint_date') or 'Pending confirmation')}</b>.",
+                body_style,
+            )
+        )
+    elif template == "cyber_1930":
+        story.append(Paragraph("1. Cyber Crime Incident Particulars & Immediate Lien/Freeze Request (1930)", heading_style))
+        story.append(Paragraph(_safe(narrative), body_style))
+        story.append(
+            Paragraph(
+                f"<b>IT Act 2000 u/s 66C & 66D Record:</b> Fraud Type: <b>{_safe(details.get('fraud_type') or 'Online Financial Fraud')}</b> | "
+                f"Date & Time: <b>{_safe(details.get('incident_datetime') or details.get('incident_date') or 'As stated')}</b> | "
+                f"UTR/Txn ID: <b>{_safe(details.get('utr_number') or 'To be provided')}</b> | "
+                f"Suspect Identifier: <b>{_safe(details.get('suspect_details') or 'As available')}</b>.",
+                body_style,
+            )
+        )
+    elif template == "nfsa_pds":
+        story.append(Paragraph("1. PDS Ration Entitlement Denial / FPS Dealer Irregularity (NFSA 2013)", heading_style))
+        story.append(Paragraph(_safe(narrative), body_style))
+        story.append(
+            Paragraph(
+                f"<b>DGRO Enquiry Particulars u/s 14-16 NFSA, 2013:</b> Ration Card: <b>{_safe(details.get('ration_card_no') or 'Beneficiary Card Attached')}</b> | "
+                f"FPS Dealer / Shop: <b>{_safe(details.get('dealer_name') or 'Concerned Fair Price Shop')}</b> | "
+                f"Locality: <b>{_safe(location)}</b>.",
+                body_style,
+            )
+        )
+    elif template == "mgnrega_labour":
+        story.append(Paragraph("1. MGNREGA Work Record & 15-Day Wage Payment Mandate Claim", heading_style))
+        story.append(Paragraph(_safe(narrative), body_style))
+        story.append(
+            Paragraph(
+                f"<b>Statutory Wage Particulars u/s 3(3) & Schedule II, MGNREGA Act 2005:</b> Job Card / Worksite: <b>{_safe(details.get('job_card_no') or 'As attached')}</b> | "
+                f"Days Worked: <b>{_safe(details.get('days_worked') or duration)}</b> | "
+                f"Panchayat / Contractor: <b>{_safe(details.get('employer_name') or 'Concerned Gram Panchayat')}</b>.",
+                body_style,
+            )
+        )
+    elif template == "electricity_cgrf":
+        story.append(Paragraph("1. Electricity Supply / Billing Grievance u/s 42(5) Electricity Act, 2003", heading_style))
+        story.append(Paragraph(_safe(narrative), body_style))
+        story.append(
+            Paragraph(
+                f"<b>CGRF Consumer Filing Record:</b> Electricity Consumer / CA No.: <b>{_safe(details.get('consumer_no') or 'Attached on Latest Bill')}</b> | "
+                f"Feeder / Address: <b>{_safe(location)}</b> | "
+                f"Pending Duration: <b>{_safe(duration)}</b>.",
+                body_style,
+            )
+        )
+    elif template == "pmjay_cgrms":
+        story.append(Paragraph("1. Ayushman Bharat (PM-JAY) Cashless Denial / Hospital Overcharging Details", heading_style))
+        story.append(Paragraph(_safe(narrative), body_style))
+        story.append(
+            Paragraph(
+                f"<b>NHA CGRMS Beneficiary Verification:</b> Empanelled Hospital: <b>{_safe(details.get('hospital_name') or 'Concerned Hospital')}</b> | "
+                f"PM-JAY ID: <b>{_safe(details.get('pmjay_id') or 'Card Attached')}</b> | "
+                f"Unauthorized Demand / Claim: <b>{_safe(amount)}</b> (Helpline 14555).",
+                body_style,
+            )
+        )
+    elif template == "rtps_appeal":
+        story.append(Paragraph("1. Time-Bound Citizen Service First Appeal under State RTPS Act", heading_style))
+        story.append(Paragraph(_safe(narrative), body_style))
+        story.append(
+            Paragraph(
+                f"<b>RTPS Application Reference:</b> Requested Service / Certificate: <b>{_safe(details.get('certificate_type') or 'Notified Citizen Certificate')}</b> | "
+                f"Application / Acknowledgement No.: <b>{_safe(details.get('application_no') or 'Receipt Attached')}</b> | "
+                f"Pending Duration: <b>{_safe(duration)}</b>.",
+                body_style,
+            )
+        )
+    elif template == "pension_welfare":
+        story.append(Paragraph("1. Social Security Pension Arrears & DBT Verification Statement", heading_style))
+        story.append(Paragraph(_safe(narrative), body_style))
+        story.append(
+            Paragraph(
+                f"<b>Beneficiary Pension Particulars:</b> Pension / NSAP ID: <b>{_safe(details.get('pension_id') or 'As per Aadhaar/Bank Passbook')}</b> | "
+                f"Pending Duration: <b>{_safe(duration)}</b> | Arrears Claimed: <b>{_safe(amount)}</b>.",
                 body_style,
             )
         )
@@ -368,13 +547,13 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
         for st in statutes:
             story.append(
                 Paragraph(
-                    f"• <b>{_safe(st.get('act'))}</b> ({_safe(st.get('section'))}): {_safe(st.get('summary'))} "
+                    f"- <b>{_safe(st.get('act'))}</b> ({_safe(st.get('section'))}): {_safe(st.get('summary'))} "
                     f"<i>[Source: {_safe(st.get('verified_source'))}]</i>",
                     body_style,
                 )
             )
     else:
-        story.append(Paragraph("• Standard CPGRAMS Citizen Grievance Redressal Guidelines.", body_style))
+        story.append(Paragraph("- Standard CPGRAMS Citizen Grievance Redressal Guidelines.", body_style))
 
     story.append(Paragraph("3. Relief / Action Prayed", heading_style))
     story.append(Paragraph(_safe(relief_sought), body_style))
@@ -382,13 +561,13 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     if attachments:
         story.append(Paragraph("4. Recommended Supporting Attachments Checklist", heading_style))
         for item in attachments:
-            story.append(Paragraph(f"☐  {_safe(item)}", body_style))
+            story.append(Paragraph(f"[ ]  {_safe(item)}", body_style))
 
     story.append(Spacer(1, 10))
     story.append(
         Paragraph(
             f"<b>Verification:</b> I declare that the facts stated above are true to the best of my knowledge and belief.<br/><br/>"
-            f"Yours faithfully,<br/><b>{_safe(complainant)}</b><br/>Date: {today} · Place: {_safe(location)}",
+            f"Yours faithfully,<br/><b>{_safe(complainant)}</b><br/>Date: {today} | Place: {_safe(location)}",
             body_style,
         )
     )
