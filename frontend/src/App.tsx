@@ -136,10 +136,13 @@ export default function App() {
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [listeningField, setListeningField] = useState<string | null>(null);
+  const [activeSpokenField, setActiveSpokenField] = useState<string | null>(null);
+  const [isReadingAll, setIsReadingAll] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState<string | null>(null);
   const [activeCaption, setActiveCaption] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(null);
@@ -157,6 +160,8 @@ export default function App() {
   const welcomeTimerRef = useRef<number | null>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const ttsServerAvailableRef = useRef<boolean | null>(null);
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  const readingAllCancelRef = useRef<boolean>(false);
 
   useEffect(() => {
     fetch("/api/health")
@@ -172,7 +177,21 @@ export default function App() {
       .then(setPresets)
       .catch(() => null);
 
+    const synth = typeof window !== "undefined" ? window.speechSynthesis : null;
+    const loadVoices = () => {
+      if (!synth) return;
+      voicesRef.current = synth.getVoices();
+    };
+    if (synth) {
+      loadVoices();
+      synth.addEventListener("voiceschanged", loadVoices);
+    }
+
     return () => {
+      if (synth) {
+        synth.removeEventListener("voiceschanged", loadVoices);
+      }
+      readingAllCancelRef.current = true;
       stopAllAudio();
       releaseMediaStream();
     };
@@ -206,7 +225,8 @@ export default function App() {
 
   const pickBestVoice = (targetLang: string): SpeechSynthesisVoice | null => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
-    const voices = window.speechSynthesis.getVoices();
+    const voices =
+      voicesRef.current.length > 0 ? voicesRef.current : window.speechSynthesis.getVoices();
     if (!voices.length) return null;
 
     const normalized = targetLang.toLowerCase();
@@ -244,7 +264,8 @@ export default function App() {
     };
     utter.onend = finish;
     utter.onerror = finish;
-    welcomeTimerRef.current = window.setTimeout(finish, 7500);
+    const fallbackMs = Math.min(20000, Math.max(7500, text.length * 100));
+    welcomeTimerRef.current = window.setTimeout(finish, fallbackMs);
     window.speechSynthesis.speak(utter);
   };
 
@@ -542,6 +563,10 @@ export default function App() {
   };
 
   const handleFieldMicTap = (fieldKey: string) => {
+    readingAllCancelRef.current = true;
+    setIsReadingAll(false);
+    setActiveSpokenField(null);
+    stopAllAudio();
     if (isListening && listeningField === fieldKey) {
       stopActiveCapture();
       return;
@@ -550,6 +575,55 @@ export default function App() {
       stopActiveCapture();
     }
     startSpeechCapture(fieldKey);
+  };
+
+  const readSingleClarifyQuestion = (q: ClarifyingQuestion, lang: string) => {
+    readingAllCancelRef.current = true;
+    setIsReadingAll(false);
+    setActiveSpokenField(q.field);
+    speakText(q.prompt, lang, () => {
+      setActiveSpokenField((prev) => (prev === q.field ? null : prev));
+    });
+  };
+
+  const readAllClarifyQuestions = () => {
+    if (!analysis || analysis.clarifying_questions.length === 0) return;
+
+    if (isReadingAll) {
+      readingAllCancelRef.current = true;
+      setIsReadingAll(false);
+      setActiveSpokenField(null);
+      stopAllAudio();
+      return;
+    }
+
+    const unanswered = analysis.clarifying_questions.filter(
+      (q) => !(fieldValues[q.field] || "").trim()
+    );
+    const queue = unanswered.length > 0 ? unanswered : analysis.clarifying_questions;
+
+    readingAllCancelRef.current = false;
+    setIsReadingAll(true);
+
+    const speakNext = (index: number) => {
+      if (readingAllCancelRef.current || index >= queue.length) {
+        setIsReadingAll(false);
+        setActiveSpokenField(null);
+        return;
+      }
+      const current = queue[index];
+      setActiveSpokenField(current.field);
+      speakText(current.prompt, analysis.language, () => {
+        if (readingAllCancelRef.current) {
+          setIsReadingAll(false);
+          setActiveSpokenField(null);
+          return;
+        }
+        speakNext(index + 1);
+      });
+    };
+
+    speakNext(0);
   };
 
   const runAnalyze = async (opts?: {
@@ -607,10 +681,16 @@ export default function App() {
 
       if (data.clarifying_questions.length > 0 && !opts?.skipClarify) {
         setStep("clarify");
-        speakText(data.clarifying_questions[0].prompt, data.language);
+        const firstQ = data.clarifying_questions[0];
+        setActiveSpokenField(firstQ.field);
+        speakText(firstQ.prompt, data.language, () => {
+          setActiveSpokenField((prev) => (prev === firstQ.field ? null : prev));
+        });
         return;
       }
 
+      setActiveSpokenField(null);
+      setIsReadingAll(false);
       setStep("output");
       speakText(data.spoken_summary, data.language);
     } catch {
@@ -621,42 +701,56 @@ export default function App() {
   };
 
   const downloadPdf = async () => {
-    if (!analysis) return;
+    if (!analysis || downloadingPdf) return;
+    setDownloadingPdf(true);
+    setVoiceStatus(null);
     const fc = analysis.formal_complaint;
-    const res = await fetch("/api/generate-pdf", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        pdf_template: fc.template,
-        addressee: fc.addressee,
-        department_name: analysis.department.name,
-        portal: analysis.department.portal,
-        complainant_name:
-          fieldValues.complainant_name ||
-          analysis.extracted_facts.complainant_name ||
-          "Citizen Applicant",
-        location:
-          fieldValues.location || analysis.extracted_facts.location || "Not specified",
-        duration:
-          fieldValues.duration || analysis.extracted_facts.duration || "Not specified",
-        amount: fieldValues.amount || analysis.extracted_facts.amount || "N/A",
-        subject: fc.subject,
-        narrative: fc.statement_of_facts,
-        relief_sought: fc.relief_sought,
-        escalation_authority: analysis.department.escalation_authority,
-        statutes: analysis.verified_statutes,
-        details: { ...fc.details, ...fieldValues },
-        attachments: fc.attachments,
-        urgent_banner: analysis.portal_kit.urgent_banner || null,
-      }),
-    });
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `NyayaDoot_${analysis.department.id}.pdf`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const res = await fetch("/api/generate-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pdf_template: fc.template,
+          addressee: fc.addressee,
+          department_name: analysis.department.name,
+          portal: analysis.department.portal,
+          complainant_name:
+            fieldValues.complainant_name ||
+            analysis.extracted_facts.complainant_name ||
+            "Citizen Applicant",
+          location:
+            fieldValues.location || analysis.extracted_facts.location || "Not specified",
+          duration:
+            fieldValues.duration || analysis.extracted_facts.duration || "Not specified",
+          amount: fieldValues.amount || analysis.extracted_facts.amount || "N/A",
+          subject: fc.subject,
+          narrative: fc.statement_of_facts,
+          relief_sought: fc.relief_sought,
+          escalation_authority: analysis.department.escalation_authority,
+          statutes: analysis.verified_statutes,
+          details: { ...fc.details, ...fieldValues },
+          attachments: fc.attachments,
+          urgent_banner: analysis.portal_kit.urgent_banner || null,
+        }),
+      });
+      if (!res.ok) {
+        setVoiceStatus(
+          `Could not generate PDF (server returned HTTP ${res.status}). Please try again.`
+        );
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `NyayaDoot_${analysis.department.id}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setVoiceStatus("Failed to download PDF. Please check your connection and try again.");
+    } finally {
+      setDownloadingPdf(false);
+    }
   };
 
   const copyToClipboard = async (text: string, idx: number) => {
@@ -670,6 +764,9 @@ export default function App() {
   };
 
   const resetAll = () => {
+    readingAllCancelRef.current = true;
+    setIsReadingAll(false);
+    setActiveSpokenField(null);
     stopAllAudio();
     stopActiveCapture();
     setStep("speak");
@@ -917,8 +1014,19 @@ export default function App() {
 
       {step === "clarify" && analysis && (
         <section className="card">
-          <div className="dept-badge">
-            {analysis.department.short_title || analysis.department.name}
+          <div className="clarify-header-row">
+            <div className="dept-badge">
+              {analysis.department.short_title || analysis.department.name}
+            </div>
+            {analysis.clarifying_questions.length > 0 && (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={readAllClarifyQuestions}
+              >
+                {isReadingAll ? "⏹ Stop Reading" : "🔊 Read All Questions"}
+              </button>
+            )}
           </div>
           <h2>Quick Missing Details</h2>
           <p>
@@ -926,62 +1034,83 @@ export default function App() {
             <strong>{analysis.department.portal}</strong>, please confirm these details:
           </p>
 
-          {analysis.clarifying_questions.map((q) => (
-            <div key={q.field} className="clarify-item">
-              <div className="clarify-label-row">
-                <label htmlFor={`field-${q.field}`}>
-                  <strong>{q.prompt}</strong>
-                  <span className="field-sub">({q.label})</span>
-                </label>
-                <div className="mini-voice-btns">
-                  <button
-                    type="button"
-                    className="btn-icon"
-                    aria-label={`Read question for ${q.label}`}
-                    title="Read question aloud"
-                    onClick={() => speakText(q.prompt, analysis.language)}
-                  >
-                    🔊
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn-icon ${
-                      isListening && listeningField === q.field ? "recording" : ""
-                    }`}
-                    aria-label={`Speak answer for ${q.label}`}
-                    title="Answer with voice"
-                    disabled={isTranscribing}
-                    onClick={() => handleFieldMicTap(q.field)}
-                  >
-                    {isListening && listeningField === q.field ? "⏹" : "🎙️"}
-                  </button>
+          {analysis.clarifying_questions.map((q) => {
+            const isHighlighted =
+              listeningField === q.field || activeSpokenField === q.field;
+            return (
+              <div
+                key={q.field}
+                className={`clarify-item ${isHighlighted ? "active-clarify" : ""}`}
+              >
+                <div className="clarify-label-row">
+                  <label htmlFor={`field-${q.field}`}>
+                    <strong>{q.prompt}</strong>
+                    <span className="field-sub">({q.label})</span>
+                  </label>
+                  <div className="mini-voice-btns">
+                    <button
+                      type="button"
+                      className={`btn-icon ${
+                        activeSpokenField === q.field ? "speaking" : ""
+                      }`}
+                      aria-label={`Read question for ${q.label}`}
+                      title="Read question aloud"
+                      onClick={() => readSingleClarifyQuestion(q, analysis.language)}
+                    >
+                      🔊
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-icon ${
+                        isListening && listeningField === q.field ? "recording" : ""
+                      }`}
+                      aria-label={`Speak answer for ${q.label}`}
+                      title="Answer with voice"
+                      disabled={isTranscribing}
+                      onClick={() => handleFieldMicTap(q.field)}
+                    >
+                      {isListening && listeningField === q.field ? "⏹" : "🎙️"}
+                    </button>
+                  </div>
                 </div>
+                <input
+                  id={`field-${q.field}`}
+                  value={fieldValues[q.field] || ""}
+                  onChange={(e) =>
+                    setFieldValues((prev) => ({ ...prev, [q.field]: e.target.value }))
+                  }
+                  placeholder={q.placeholder}
+                />
               </div>
-              <input
-                id={`field-${q.field}`}
-                value={fieldValues[q.field] || ""}
-                onChange={(e) =>
-                  setFieldValues((prev) => ({ ...prev, [q.field]: e.target.value }))
-                }
-                placeholder={q.placeholder}
-              />
-            </div>
-          ))}
+            );
+          })}
 
           <div className="actions">
-            <button type="button" className="btn-secondary" onClick={() => setStep("speak")}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                readingAllCancelRef.current = true;
+                setIsReadingAll(false);
+                setActiveSpokenField(null);
+                setStep("speak");
+              }}
+            >
               ← Edit Voice Text
             </button>
             <button
               type="button"
               className="btn-primary"
               disabled={loading || isTranscribing}
-              onClick={() =>
+              onClick={() => {
+                readingAllCancelRef.current = true;
+                setIsReadingAll(false);
+                setActiveSpokenField(null);
                 runAnalyze({
                   deptId: analysis.department.id,
                   skipClarify: true,
-                })
-              }
+                });
+              }}
             >
               {loading ? "Generating..." : "Confirm & Draft Complaint →"}
             </button>
@@ -1034,8 +1163,13 @@ export default function App() {
           <section className="card">
             <div className="summary-header">
               <h2>2. Formal Complaint &amp; Portal Kit</h2>
-              <button type="button" className="btn-primary btn-sm" onClick={downloadPdf}>
-                📄 Download PDF
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                disabled={downloadingPdf}
+                onClick={downloadPdf}
+              >
+                {downloadingPdf ? "Generating PDF..." : "📄 Download PDF"}
               </button>
             </div>
 

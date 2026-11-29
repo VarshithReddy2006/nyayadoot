@@ -262,14 +262,38 @@ body {
   transform: scale(0.97);
 }
 
+@keyframes pulse-ring-welcoming {
+  0% {
+    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.34);
+  }
+  70% {
+    box-shadow: 0 0 0 16px rgba(37, 99, 235, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0);
+  }
+}
+
+@keyframes pulse-ring-recording {
+  0% {
+    box-shadow: 0 0 0 5px rgba(220, 38, 38, 0.42);
+  }
+  70% {
+    box-shadow: 0 0 0 20px rgba(220, 38, 38, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 5px rgba(220, 38, 38, 0);
+  }
+}
+
 .hero-mic-btn.welcoming {
   background: linear-gradient(145deg, #1d4ed8, #2563eb);
-  box-shadow: 0 0 0 8px rgba(37, 99, 235, 0.2);
+  animation: pulse-ring-welcoming 1.6s infinite ease-out;
 }
 
 .hero-mic-btn.recording {
   background: linear-gradient(145deg, #dc2626, #ef4444);
-  box-shadow: 0 0 0 10px rgba(220, 38, 38, 0.22);
+  animation: pulse-ring-recording 1.25s infinite ease-out;
 }
 
 .hero-mic-btn.transcribing {
@@ -484,8 +508,30 @@ input {
   margin-bottom: 8px;
 }
 
+.clarify-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.clarify-header-row .dept-badge {
+  margin-bottom: 0;
+}
+
 .clarify-item {
-  margin-bottom: 14px;
+  margin-bottom: 12px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.clarify-item.active-clarify {
+  background: #eff6ff;
+  border-color: #3b82f6;
 }
 
 .clarify-label-row {
@@ -518,9 +564,15 @@ input {
   font-size: 1rem;
 }
 
+.btn-icon.speaking {
+  background: #dbeafe;
+  border-color: #3b82f6;
+}
+
 .btn-icon.recording {
   background: #dc2626;
   color: #ffffff;
+  animation: pulse-ring-recording 1.25s infinite ease-out;
 }
 
 .summary-header {
@@ -658,4 +710,24 @@ input {
   gap: 10px;
   flex-wrap: wrap;
   margin-top: 12px;
+}
+
+@media (max-width: 400px) {
+  .container {
+    padding: 10px;
+  }
+
+  .brand h1 {
+    font-size: 1.2rem;
+  }
+
+  .hero-mic-btn {
+    width: 158px;
+    height: 158px;
+  }
+
+  .lang-pill {
+    padding: 6px 8px;
+    font-size: 0.73rem;
+  }
 }
