@@ -1574,9 +1574,7 @@ export default function App() {
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     const shouldUseVadMediaRecorder =
-      !SpeechRecognition ||
-      Boolean(health?.key_configured) ||
-      agentTurnSupportedRef.current === true;
+      !SpeechRecognition || Boolean(health?.key_configured);
 
     if (shouldUseVadMediaRecorder) {
       const started = await startVadMediaRecorder(fieldTarget, sessionId);
