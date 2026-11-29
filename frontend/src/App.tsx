@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
+type ScreenMode = "chat" | "form" | "actions";
 type OrbState = "idle" | "speaking" | "listening" | "thinking";
-type ViewMode = "session" | "output";
+type TurnLangView = "both" | "local" | "en";
 
 interface PresetOption {
   id: string;
@@ -43,18 +44,19 @@ interface UrgentBanner {
   helpline?: string;
 }
 
-interface ChatTurn {
-  id: string;
-  role: "agent" | "user";
-  textLocal: string;
-  textEn?: string;
-  lang?: string;
+interface RequiredFieldDef {
+  key: string;
+  label: string;
+  placeholder?: string;
+  priority?: number;
 }
 
 interface DepartmentInfo {
   id: string;
+  category?: string;
   name: string;
   short_title?: string;
+  description?: string;
   portal: string;
   portal_url: string;
   escalation_authority: string;
@@ -62,7 +64,21 @@ interface DepartmentInfo {
   pdf_template?: string;
   sla_days: number;
   urgent_banner?: UrgentBanner;
+  helpline?: { number?: string; label?: string };
+  required_fields?: RequiredFieldDef[];
   attachments?: string[];
+}
+
+interface ChatTurn {
+  id: string;
+  role: "agent" | "user";
+  textLocal: string;
+  textEn?: string;
+  langLabel?: string;
+  langCode?: string;
+  savedChips?: Array<{ label: string; value: string }>;
+  nextQuestion?: string;
+  nextQuestionEn?: string;
 }
 
 interface AnalysisResult {
@@ -135,12 +151,13 @@ interface AgentTurnResponse {
   user_transcript_en?: string;
   reply_local?: string;
   reply_en?: string;
+  next_question_local?: string;
+  next_question_en?: string;
   department?: DepartmentInfo;
   known_facts?: Record<string, string>;
   ready_to_draft?: boolean;
   needs_disambiguation?: boolean;
   candidate_departments?: CandidateDepartment[];
-  // Full draft fields when ready_to_draft === true
   spoken_summary?: string;
   spoken_summary_en?: string;
   formal_complaint?: AnalysisResult["formal_complaint"];
@@ -159,7 +176,7 @@ interface AgentTurnResponse {
 }
 
 const WELCOME_EN =
-  "Namaste! I am NyayaDoot. Tell me your problem in any Indian language you speak.";
+  "Hello! I am NyayaDoot. Tell me what problem you're facing in any Indian language.";
 const WELCOME_HI =
   "नमस्ते! मैं न्यायदूत हूँ। आप अपनी समस्या अपनी किसी भी भाषा में बोलकर बताइए।";
 
@@ -169,7 +186,7 @@ const LANG_BADGE_LABELS: Record<string, string> = {
   "te-IN": "తెలుగు · Telugu",
   "bn-IN": "বাংলা · Bengali",
   "mr-IN": "मराठी · Marathi",
-  "en-IN": "English · Indian English",
+  "en-IN": "English · India",
 };
 
 const FIELD_LOCALIZED_PROMPTS: Record<string, Record<string, string>> = {
@@ -204,6 +221,7 @@ const FIELD_EN_PROMPTS: Record<string, string> = {
   age: "Please share the complainant's age (in years).",
   location: "Please share your district, block, ward, or full address.",
   duration: "Since how many days or months has this issue been pending?",
+  amount: "What is the disputed or claim amount (in ₹)?",
   bank_name: "Which Bank, NBFC, or UPI app is involved in this dispute?",
   utr_number: "Please share the UTR or Transaction Reference Number.",
   incident_date: "On what date did the incident or transaction happen?",
@@ -259,31 +277,61 @@ const FIELD_CHIP_LABELS: Record<string, string> = {
   consumer_no: "Consumer No.",
   company_name: "Company",
   target_authority: "Authority",
+  pension_id: "Pension ID",
 };
 
-const VAD_SILENCE_MS = 1850;
+const HELPLINE_BY_CATEGORY: Record<string, { number: string; label: string }> = {
+  cyber_scam_1930: { number: "1930", label: "National Cyber Crime Helpline" },
+  consumer_dispute: { number: "1915", label: "National Consumer Helpline (NCH)" },
+  civic_electricity: { number: "1912", label: "DISCOM / Electricity Fault Helpline" },
+  health_pmjay_hospital: { number: "14555", label: "Ayushman Bharat PM-JAY Helpline" },
+  pds_ration_nfsa: { number: "1967", label: "NFSA / Ration PDS Toll-Free Helpline" },
+  police_fir_refusal: { number: "112", label: "Emergency Police Assistance" },
+  banking_upi_rbi: { number: "14448", label: "RBI Integrated Ombudsman Enquiry" },
+  mgnrega_labour_wages: { number: "1800-11-2063", label: "Labour / MGNREGA Helpline" },
+  civic_water_sanitation: { number: "1916", label: "Municipal Water & Civic Helpline" },
+  pension_welfare: { number: "1800-11-4000", label: "CPGRAMS / Public Grievance Helpline" },
+  edistrict_rtps_delay: { number: "1800-11-4000", label: "CPGRAMS / State RTPS Helpline" },
+  rti_transparency: { number: "1800-11-4000", label: "CPGRAMS / RTI Guidance Helpline" },
+};
+
+const BASE_FORM_FIELDS: RequiredFieldDef[] = [
+  { key: "complainant_name", label: "Complainant Name", placeholder: "e.g. Kamla Devi" },
+  { key: "age", label: "Age (Years)", placeholder: "e.g. 54" },
+  { key: "location", label: "Location / Ward / District", placeholder: "e.g. Ward 14, Patna" },
+  { key: "duration", label: "Pending Duration / Date", placeholder: "e.g. 5 months" },
+  { key: "amount", label: "Disputed / Relief Amount", placeholder: "e.g. ₹5,000" },
+];
+
+const VAD_SILENCE_MS = 1800;
 const VAD_RMS_THRESHOLD = 0.022;
 
 export default function App() {
-  const [viewMode, setViewMode] = useState<ViewMode>("session");
+  const [screen, setScreen] = useState<ScreenMode>("chat");
   const [orbState, setOrbState] = useState<OrbState>("idle");
   const [micLevel, setMicLevel] = useState(0);
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [presets, setPresets] = useState<PresetOption[]>([]);
-  const [showAllPresets, setShowAllPresets] = useState(false);
+  const [allDepartments, setAllDepartments] = useState<DepartmentInfo[]>([]);
 
   const [detectedLang, setDetectedLang] = useState<string | null>(null);
   const [detectedLangLabel, setDetectedLangLabel] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   const [hasWelcomed, setHasWelcomed] = useState(false);
   const [conversationFeed, setConversationFeed] = useState<ChatTurn[]>([]);
+  const [streamingTurnId, setStreamingTurnId] = useState<string | null>(null);
+  const [streamingWordCount, setStreamingWordCount] = useState<number>(0);
+  const [turnLangView, setTurnLangView] = useState<Record<string, TurnLangView>>({});
+  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+
   const [typedInput, setTypedInput] = useState("");
   const [liveSpeechCaption, setLiveSpeechCaption] = useState("");
-  const [showTypeBar, setShowTypeBar] = useState(false);
 
   const [knownFacts, setKnownFacts] = useState<Record<string, string>>({});
+  const [formPulse, setFormPulse] = useState(false);
   const [activeDepartment, setActiveDepartment] = useState<DepartmentInfo | null>(null);
   const [pendingDisambiguation, setPendingDisambiguation] =
     useState<CandidateDepartment[] | null>(null);
@@ -291,11 +339,17 @@ export default function App() {
   const [skippedFields, setSkippedFields] = useState<string[]>([]);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
 
-  const [downloadingPdf, setDownloadingPdf] = useState(false);
-  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
-  const [outputTab, setOutputTab] = useState<"complaint" | "portal">("complaint");
+  // Screen 2 controls
+  const [showDeptPicker, setShowDeptPicker] = useState(false);
+  const [formFieldListening, setFormFieldListening] = useState<string | null>(null);
+  const [syncingForm, setSyncingForm] = useState(false);
 
-  // Mutable refs for asynchronous audio/VAD/turn callbacks
+  // Screen 3 controls
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [pdfDownloaded, setPdfDownloaded] = useState(false);
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+
+  // Refs for async audio / VAD / callbacks
   const knownFactsRef = useRef<Record<string, string>>({});
   const activeDeptRef = useRef<DepartmentInfo | null>(null);
   const narrativeRef = useRef<string>("");
@@ -305,17 +359,20 @@ export default function App() {
   const conversationFeedRef = useRef<ChatTurn[]>([]);
   const agentTurnSupportedRef = useRef<boolean | null>(null);
   const isMutedRef = useRef<boolean>(false);
+  const prevSavedCountRef = useRef<number>(0);
+  const screenRef = useRef<ScreenMode>("chat");
+  const captureSessionIdRef = useRef<number>(0);
 
   const recognitionRef = useRef<any>(null);
   const speechTranscriptRef = useRef<string>("");
   const speechSilenceTimerRef = useRef<number | null>(null);
-
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaChunksRef = useRef<BlobPart[]>([]);
   const audioContextRef = useRef<AudioContext | null>(null);
   const vadRafRef = useRef<number | null>(null);
   const captureCancelledRef = useRef<boolean>(false);
+  const fieldTargetRef = useRef<string | null>(null);
 
   const welcomeTimerRef = useRef<number | null>(null);
   const welcomeCancelledRef = useRef<boolean>(false);
@@ -323,10 +380,25 @@ export default function App() {
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const ttsServerAvailableRef = useRef<boolean | null>(null);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  const streamIntervalRef = useRef<number | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
+
+  const savedFactsCount = Object.values(knownFacts).filter(
+    (v) => typeof v === "string" && v.trim().length > 0
+  ).length;
 
   useEffect(() => {
     knownFactsRef.current = knownFacts;
+    const count = Object.values(knownFacts).filter(
+      (v) => typeof v === "string" && v.trim().length > 0
+    ).length;
+    if (count > prevSavedCountRef.current) {
+      setFormPulse(true);
+      const timer = window.setTimeout(() => setFormPulse(false), 700);
+      prevSavedCountRef.current = count;
+      return () => window.clearTimeout(timer);
+    }
+    prevSavedCountRef.current = count;
   }, [knownFacts]);
 
   useEffect(() => {
@@ -347,12 +419,16 @@ export default function App() {
 
   useEffect(() => {
     conversationFeedRef.current = conversationFeed;
-    feedEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [conversationFeed]);
+    feedEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [conversationFeed, streamingWordCount, orbState]);
 
   useEffect(() => {
     isMutedRef.current = isMuted;
   }, [isMuted]);
+
+  useEffect(() => {
+    screenRef.current = screen;
+  }, [screen]);
 
   useEffect(() => {
     fetch("/api/health")
@@ -363,6 +439,12 @@ export default function App() {
       .then((r) => r.json())
       .then((data) => {
         if (Array.isArray(data)) setPresets(data);
+      })
+      .catch(() => null);
+    fetch("/api/departments")
+      .then((r) => r.json())
+      .then((data) => {
+        if (Array.isArray(data)) setAllDepartments(data);
       })
       .catch(() => null);
 
@@ -380,6 +462,9 @@ export default function App() {
       if (synth) {
         synth.removeEventListener("voiceschanged", loadVoices);
       }
+      if (streamIntervalRef.current) {
+        window.clearInterval(streamIntervalRef.current);
+      }
       welcomeCancelledRef.current = true;
       captureCancelledRef.current = true;
       stopAllAudio();
@@ -388,10 +473,31 @@ export default function App() {
   }, []);
 
   const appendFeedTurn = (turn: Omit<ChatTurn, "id">) => {
-    setConversationFeed((prev) => [
-      ...prev,
-      { ...turn, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` },
-    ]);
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setConversationFeed((prev) => [...prev, { ...turn, id }]);
+
+    if (turn.role === "agent") {
+      if (streamIntervalRef.current) {
+        window.clearInterval(streamIntervalRef.current);
+      }
+      const totalWords = turn.textLocal.trim().split(/\s+/).filter(Boolean).length;
+      setStreamingTurnId(id);
+      setStreamingWordCount(Math.min(2, totalWords));
+
+      streamIntervalRef.current = window.setInterval(() => {
+        setStreamingWordCount((prev) => {
+          if (prev >= totalWords) {
+            if (streamIntervalRef.current) {
+              window.clearInterval(streamIntervalRef.current);
+              streamIntervalRef.current = null;
+            }
+            setStreamingTurnId(null);
+            return totalWords;
+          }
+          return prev + 1;
+        });
+      }, 34);
+    }
   };
 
   const cleanupCaptureResources = () => {
@@ -412,6 +518,7 @@ export default function App() {
       mediaStreamRef.current = null;
     }
     setMicLevel(0);
+    setFormFieldListening(null);
   };
 
   const stopAllAudio = () => {
@@ -575,13 +682,7 @@ export default function App() {
     if (!langCode || langCode === "auto") return;
     detectedLangRef.current = langCode;
     setDetectedLang(langCode);
-    if (label) {
-      setDetectedLangLabel(label);
-    } else if (LANG_BADGE_LABELS[langCode]) {
-      setDetectedLangLabel(LANG_BADGE_LABELS[langCode]);
-    } else {
-      setDetectedLangLabel(langCode);
-    }
+    setDetectedLangLabel(label || LANG_BADGE_LABELS[langCode] || langCode);
   };
 
   const getQuestionPromptPair = (
@@ -647,7 +748,6 @@ export default function App() {
     };
 
     const backendByField = new Map(data.clarifying_questions.map((q) => [q.field, q]));
-
     addFieldIfMissing(
       "complainant_name",
       "Complainant Name",
@@ -688,40 +788,42 @@ export default function App() {
         ?.slice(0, 2)
         .map((s) => s.act)
         .join(", ") || "Citizen Grievance Charter";
-    return `Prepared for ${deptName} (${data.department.portal}). Complainant: ${name}. Location: ${loc}. Applicable law: ${laws}.`;
+    return `Routed to ${deptName} (${data.department.portal}). Complainant: ${name}. Location: ${loc}. Legal basis: ${laws}.`;
   };
 
-  const enterFinalOutput = (data: AnalysisResult, factsForSummary: Record<string, string>) => {
-    setAnalysis(data);
-    setActiveQuestion(null);
-    setPendingDisambiguation(null);
-    setViewMode("output");
-
-    const resolvedLang = data.detected_language || data.language || detectedLangRef.current || "en-IN";
-    applyDetectedLanguage(resolvedLang, data.detected_language_label);
-    const summaryEn =
-      resolvedLang !== "en-IN" ? buildEnglishSummaryFallback(data, factsForSummary) : undefined;
-
-    setOrbState("speaking");
-    speakText(
-      data.spoken_summary,
-      resolvedLang,
-      () => setOrbState("idle"),
-      summaryEn
-    );
+  const buildSavedChipsDiff = (
+    beforeFacts: Record<string, string>,
+    afterFacts: Record<string, string>,
+    dept?: DepartmentInfo | null,
+    hadDeptBefore?: boolean
+  ): Array<{ label: string; value: string }> => {
+    const chips: Array<{ label: string; value: string }> = [];
+    if (dept && !hadDeptBefore) {
+      chips.push({ label: "Dept", value: dept.short_title || dept.name });
+    }
+    for (const [k, v] of Object.entries(afterFacts)) {
+      const clean = typeof v === "string" ? v.trim() : "";
+      if (clean && clean !== (beforeFacts[k] || "").trim()) {
+        chips.push({ label: FIELD_CHIP_LABELS[k] || k.replace(/_/g, " "), value: clean });
+      }
+    }
+    return chips.slice(0, 4);
   };
 
-  const callLegacyAnalyzeFlow = async (opts: {
+  const callAnalyzeApi = async (opts: {
     userText: string;
     overrideLang?: string;
     deptOverride?: DepartmentInfo | null;
     forceDraftNow?: boolean;
     skipUserEcho?: boolean;
+    openScreenAfter?: ScreenMode;
   }) => {
     const trimmed = opts.userText.trim();
     const langHint = opts.overrideLang || detectedLangRef.current || "auto";
 
-    let updatedFacts = { ...knownFactsRef.current };
+    const beforeFacts = { ...knownFactsRef.current };
+    const hadDeptBefore = Boolean(activeDeptRef.current);
+    let updatedFacts = { ...beforeFacts };
     const currentQ = activeQuestionRef.current;
     const chosenDept =
       opts.deptOverride !== undefined ? opts.deptOverride : activeDeptRef.current;
@@ -730,7 +832,10 @@ export default function App() {
       appendFeedTurn({
         role: "user",
         textLocal: trimmed,
-        lang: langHint,
+        langLabel: detectedLangRef.current
+          ? LANG_BADGE_LABELS[detectedLangRef.current] || detectedLangRef.current
+          : undefined,
+        langCode: detectedLangRef.current || undefined,
       });
     }
 
@@ -746,7 +851,11 @@ export default function App() {
     const analyzeText = narrativeRef.current || trimmed;
     if (!analyzeText) {
       setOrbState("idle");
-      setStatusNote("Please tell us your complaint first.");
+      if (opts.openScreenAfter === "form") {
+        setScreen("form");
+      } else {
+        setStatusNote("Tell us your problem by voice or type via + first.");
+      }
       return;
     }
 
@@ -771,15 +880,14 @@ export default function App() {
     const data: AnalysisResult = await res.json();
     if (data.needs_retry) {
       narrativeRef.current = "";
-      const retryEn = data.retry_reason || "Please describe your problem in 1–2 clear sentences.";
+      const retryMsg = data.retry_reason || "Please describe your problem in 1–2 clear sentences.";
       appendFeedTurn({
         role: "agent",
-        textLocal: retryEn,
-        lang: "en-IN",
+        textLocal: retryMsg,
+        langCode: "en-IN",
       });
       setOrbState("speaking");
-      speakText(retryEn, "en-IN", () => {
-        setOrbState("idle");
+      speakText(retryMsg, "en-IN", () => {
         void startListeningTurn();
       });
       return;
@@ -811,16 +919,31 @@ export default function App() {
     knownFactsRef.current = mergedFacts;
     setKnownFacts(mergedFacts);
 
+    const savedChips = buildSavedChipsDiff(
+      beforeFacts,
+      mergedFacts,
+      data.department,
+      hadDeptBefore
+    );
+
+    if (opts.openScreenAfter) {
+      setOrbState("idle");
+      setScreen(opts.openScreenAfter);
+      return;
+    }
+
     if (data.needs_disambiguation && !chosenDept) {
       setPendingDisambiguation(data.candidate_departments);
       const enDisambig =
         data.disambiguate_prompt_en ||
-        "Your complaint matches more than one department. Please tap the right card below.";
+        "Your complaint matches more than one department. Please tap the right option below.";
       appendFeedTurn({
         role: "agent",
         textLocal: data.disambiguate_prompt,
         textEn: data.disambiguate_prompt !== enDisambig ? enDisambig : undefined,
-        lang: resolvedLang,
+        langCode: resolvedLang,
+        savedChips,
+        nextQuestion: "Tap one of the department cards below to continue.",
       });
       const optionsSpeech = data.candidate_departments
         .map((c, i) => `${i + 1}: ${c.short_title}`)
@@ -841,25 +964,62 @@ export default function App() {
       setActiveQuestion(nextQ);
       activeQuestionRef.current = nextQ;
       const pair = getQuestionPromptPair(nextQ, resolvedLang);
+      const deptTitle = data.department.short_title || data.department.name;
+      const guidanceLocal =
+        resolvedLang === "en-IN"
+          ? `Got it — I've matched this to ${deptTitle} (${data.department.portal}) and saved your details to the form.`
+          : `समझ गया — आपकी शिकायत "${deptTitle}" के लिए दर्ज कर ली गई है और विवरण फॉर्म में सेव हो गए हैं।`;
+      const guidanceEn = `Matched to ${deptTitle} (${data.department.portal}). Let's fill the next required field.`;
+
       appendFeedTurn({
         role: "agent",
-        textLocal: pair.primary,
-        textEn: pair.primary !== pair.english ? pair.english : undefined,
-        lang: resolvedLang,
+        textLocal: guidanceLocal,
+        textEn: resolvedLang !== "en-IN" ? guidanceEn : undefined,
+        langCode: resolvedLang,
+        savedChips,
+        nextQuestion: pair.primary,
+        nextQuestionEn: pair.primary !== pair.english ? pair.english : undefined,
       });
+
       setOrbState("speaking");
       speakText(
         pair.primary,
         resolvedLang,
         () => {
-          void startListeningTurn();
+          if (screenRef.current === "chat") {
+            void startListeningTurn();
+          } else {
+            setOrbState("idle");
+          }
         },
         pair.english
       );
       return;
     }
 
-    enterFinalOutput(data, mergedFacts);
+    // All required fields gathered or forceDraftNow -> reveal summary turn & smoothly transition to Screen 2 (Form)
+    const summaryEn =
+      resolvedLang !== "en-IN" ? buildEnglishSummaryFallback(data, mergedFacts) : undefined;
+
+    appendFeedTurn({
+      role: "agent",
+      textLocal: data.spoken_summary,
+      textEn: summaryEn && summaryEn !== data.spoken_summary ? summaryEn : undefined,
+      langCode: resolvedLang,
+      savedChips,
+      nextQuestion: "All key details are saved in your form. Reviewing form now.",
+    });
+
+    setActiveQuestion(null);
+    setPendingDisambiguation(null);
+    setOrbState("speaking");
+    setScreen("form");
+    speakText(
+      data.spoken_summary,
+      resolvedLang,
+      () => setOrbState("idle"),
+      summaryEn
+    );
   };
 
   const submitUserTurn = async (opts: {
@@ -879,13 +1039,15 @@ export default function App() {
     setLiveSpeechCaption("");
     setOrbState("thinking");
 
+    const beforeFacts = { ...knownFactsRef.current };
+    const hadDeptBefore = Boolean(activeDeptRef.current);
     const historyPayload = conversationFeedRef.current.map((t) => ({
       role: t.role,
       text_local: t.textLocal,
       text_en: t.textEn,
     }));
 
-    // 1. Try unified conversational endpoint POST /api/agent/turn first (unless known 404)
+    // 1. Try unified autonomous endpoint POST /api/agent/turn first
     if (agentTurnSupportedRef.current !== false) {
       try {
         const formData = new FormData();
@@ -910,7 +1072,6 @@ export default function App() {
           body: formData,
         });
 
-        // If backend expects JSON for text-only turns, retry with JSON cleanly
         if ((res.status === 415 || res.status === 422) && !opts.audioBlob) {
           res = await fetch("/api/agent/turn", {
             method: "POST",
@@ -938,6 +1099,7 @@ export default function App() {
 
           const userLocal = turnData.user_transcript_local || rawText;
           if (userLocal) {
+            if (!narrativeRef.current) narrativeRef.current = userLocal;
             appendFeedTurn({
               role: "user",
               textLocal: userLocal,
@@ -945,7 +1107,11 @@ export default function App() {
                 turnData.user_transcript_en && turnData.user_transcript_en !== userLocal
                   ? turnData.user_transcript_en
                   : undefined,
-              lang: resolvedLang,
+              langLabel:
+                turnData.detected_language_label ||
+                LANG_BADGE_LABELS[resolvedLang] ||
+                resolvedLang,
+              langCode: resolvedLang,
             });
           }
 
@@ -959,6 +1125,13 @@ export default function App() {
           };
           knownFactsRef.current = updatedFacts;
           setKnownFacts(updatedFacts);
+
+          const savedChips = buildSavedChipsDiff(
+            beforeFacts,
+            updatedFacts,
+            turnData.department,
+            hadDeptBefore
+          );
 
           if (turnData.needs_disambiguation && turnData.candidate_departments?.length) {
             setPendingDisambiguation(turnData.candidate_departments);
@@ -989,7 +1162,7 @@ export default function App() {
                 location: updatedFacts.location || null,
                 duration: updatedFacts.duration || null,
                 amount: updatedFacts.amount || null,
-                raw_narrative: userLocal,
+                raw_narrative: narrativeRef.current || userLocal,
                 fields: updatedFacts,
               },
               clarifying_questions: [],
@@ -998,7 +1171,26 @@ export default function App() {
               formal_complaint: turnData.formal_complaint,
               portal_kit: turnData.portal_kit,
             };
-            enterFinalOutput(fullResult, updatedFacts);
+            setAnalysis(fullResult);
+            appendFeedTurn({
+              role: "agent",
+              textLocal: fullResult.spoken_summary,
+              textEn:
+                fullResult.spoken_summary_en &&
+                fullResult.spoken_summary_en !== fullResult.spoken_summary
+                  ? fullResult.spoken_summary_en
+                  : undefined,
+              langCode: resolvedLang,
+              savedChips,
+            });
+            setScreen("form");
+            setOrbState("speaking");
+            speakText(
+              fullResult.spoken_summary,
+              resolvedLang,
+              () => setOrbState("idle"),
+              fullResult.spoken_summary_en
+            );
             return;
           }
 
@@ -1012,11 +1204,16 @@ export default function App() {
               role: "agent",
               textLocal: replyLocal,
               textEn: replyEn,
-              lang: resolvedLang,
+              langCode: resolvedLang,
+              savedChips,
+              nextQuestion: turnData.next_question_local,
+              nextQuestionEn: turnData.next_question_en,
             });
             setOrbState("speaking");
             speakText(
-              replyLocal,
+              turnData.next_question_local
+                ? `${replyLocal} ${turnData.next_question_local}`
+                : replyLocal,
               resolvedLang,
               () => {
                 if (turnData.needs_disambiguation) {
@@ -1031,11 +1228,11 @@ export default function App() {
           }
         }
       } catch {
-        // Network or unavailable /api/agent/turn -> fall back cleanly below
+        // Fall through cleanly to /api/transcribe + /api/analyze
       }
     }
 
-    // 2. Backwards-compatible fallback: /api/transcribe -> /api/analyze (1-by-1)
+    // 2. Backwards-compatible fallback: /api/transcribe -> /api/analyze
     try {
       let resolvedText = rawText;
       let resolvedLang = opts.overrideLang || detectedLangRef.current || undefined;
@@ -1061,14 +1258,14 @@ export default function App() {
         if (!resolvedText && !opts.forceDraftNow) {
           setStatusNote(
             sttData.message ||
-              "Could not catch clear speech. Tap the Voice Orb again, or tap 'Type instead'."
+              "Could not transcribe clearly. Tap the Voice Orb again or use '+' to type."
           );
           setOrbState("idle");
           return;
         }
       }
 
-      await callLegacyAnalyzeFlow({
+      await callAnalyzeApi({
         userText: resolvedText,
         overrideLang: resolvedLang,
         forceDraftNow: opts.forceDraftNow,
@@ -1079,8 +1276,31 @@ export default function App() {
     }
   };
 
+  const transcribeFieldAudio = async (fieldKey: string, blob: Blob, mime: string) => {
+    try {
+      const ext = mime.includes("mp4") ? "mp4" : mime.includes("wav") ? "wav" : "webm";
+      const form = new FormData();
+      form.append("audio", blob, `field.${ext}`);
+      form.append("language", detectedLangRef.current || "auto");
+      const res = await fetch("/api/transcribe", { method: "POST", body: form });
+      const data = await res.json();
+      const txt = data.transcript ? String(data.transcript).trim() : "";
+      if (txt) {
+        setKnownFacts((prev) => ({ ...prev, [fieldKey]: txt }));
+      } else {
+        setStatusNote(data.message || "Could not catch speech for this field; please type.");
+      }
+    } catch {
+      setStatusNote("Voice edit failed; please type the field value.");
+    }
+  };
+
   const stopListeningAndSubmit = (cancelSubmission = false) => {
     captureCancelledRef.current = cancelSubmission;
+    if (cancelSubmission) {
+      captureSessionIdRef.current += 1;
+    }
+    const fieldTarget = fieldTargetRef.current;
 
     if (recognitionRef.current) {
       const rec = recognitionRef.current;
@@ -1094,9 +1314,17 @@ export default function App() {
         cleanupCaptureResources();
         const captured = speechTranscriptRef.current.trim();
         speechTranscriptRef.current = "";
+        fieldTargetRef.current = null;
         if (cancelSubmission) {
           setOrbState("idle");
           setLiveSpeechCaption("");
+          return;
+        }
+        if (fieldTarget) {
+          if (captured) {
+            setKnownFacts((prev) => ({ ...prev, [fieldTarget]: captured }));
+          }
+          setOrbState("idle");
           return;
         }
         if (captured) {
@@ -1104,7 +1332,7 @@ export default function App() {
         } else {
           setOrbState("idle");
           setLiveSpeechCaption("");
-          setStatusNote("Didn't hear anything — tap the Voice Orb to speak or use Type instead.");
+          setStatusNote("Didn't catch speech — tap the Voice Orb again or use '+' to type.");
         }
         return;
       }
@@ -1115,27 +1343,38 @@ export default function App() {
         mediaRecorderRef.current.stop();
       } catch {
         cleanupCaptureResources();
+        fieldTargetRef.current = null;
         setOrbState("idle");
       }
     } else {
       cleanupCaptureResources();
+      fieldTargetRef.current = null;
       setOrbState("idle");
     }
   };
 
-  const startVadMediaRecorder = async (): Promise<boolean> => {
+  const startVadMediaRecorder = async (
+    fieldTarget: string | null = null,
+    sessionId?: number
+  ): Promise<boolean> => {
     const canRecord =
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&
       typeof window.MediaRecorder !== "undefined";
 
     if (!canRecord) return false;
+    const activeSessionId = sessionId ?? ++captureSessionIdRef.current;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (captureSessionIdRef.current !== activeSessionId) {
+        stream.getTracks().forEach((track) => track.stop());
+        return false;
+      }
       mediaStreamRef.current = stream;
       mediaChunksRef.current = [];
       captureCancelledRef.current = false;
+      fieldTargetRef.current = fieldTarget;
 
       const preferredTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
       const supportedMime =
@@ -1155,10 +1394,19 @@ export default function App() {
         const mime = recorder.mimeType || supportedMime || "audio/webm";
         const blob = new Blob(mediaChunksRef.current, { type: mime });
         const wasCancelled = captureCancelledRef.current;
+        const capturedField = fieldTargetRef.current;
+        fieldTargetRef.current = null;
         cleanupCaptureResources();
         mediaRecorderRef.current = null;
 
         if (wasCancelled) {
+          setOrbState("idle");
+          return;
+        }
+        if (capturedField) {
+          if (blob.size > 0) {
+            void transcribeFieldAudio(capturedField, blob, mime);
+          }
           setOrbState("idle");
           return;
         }
@@ -1172,9 +1420,9 @@ export default function App() {
       mediaRecorderRef.current = recorder;
       recorder.start(250);
 
-      // Web Audio API AnalyserNode for hands-free speech start + ~1.85s trailing silence detection
       const AudioCtx =
-        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         const ctx = new AudioCtx();
         audioContextRef.current = ctx;
@@ -1229,33 +1477,42 @@ export default function App() {
         vadRafRef.current = window.requestAnimationFrame(monitorVolume);
       }
 
-      setOrbState("listening");
+      if (fieldTarget) {
+        setFormFieldListening(fieldTarget);
+      } else {
+        setOrbState("listening");
+      }
       return true;
     } catch {
       cleanupCaptureResources();
+      fieldTargetRef.current = null;
       return false;
     }
   };
 
-  const startListeningTurn = async () => {
+  const startListeningTurn = async (fieldTarget: string | null = null) => {
+    if (!fieldTarget && screenRef.current !== "chat") {
+      setOrbState("idle");
+      return;
+    }
+    const sessionId = ++captureSessionIdRef.current;
     setStatusNote(null);
-    setLiveSpeechCaption("");
+    if (!fieldTarget) setLiveSpeechCaption("");
     speechTranscriptRef.current = "";
     captureCancelledRef.current = false;
+    fieldTargetRef.current = fieldTarget;
 
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
-    // Prefer MediaRecorder + AnalyserNode VAD when backend STT/agent-turn is active OR SpeechRecognition is missing.
-    // In zero-key local fallback mode with SpeechRecognition available, avoid opening conflicting mic streams.
     const shouldUseVadMediaRecorder =
       !SpeechRecognition ||
       Boolean(health?.key_configured) ||
       agentTurnSupportedRef.current === true;
 
     if (shouldUseVadMediaRecorder) {
-      const started = await startVadMediaRecorder();
-      if (started) return;
+      const started = await startVadMediaRecorder(fieldTarget, sessionId);
+      if (started || captureSessionIdRef.current !== sessionId) return;
     }
 
     if (SpeechRecognition) {
@@ -1263,7 +1520,7 @@ export default function App() {
         const rec = new SpeechRecognition();
         rec.lang = resolveSpeechLang(detectedLangRef.current || "auto");
         rec.interimResults = true;
-        rec.continuous = true;
+        rec.continuous = fieldTarget === null;
 
         let finalText = "";
 
@@ -1290,9 +1547,11 @@ export default function App() {
           }
           const combined = `${finalText}${interim}`.trim();
           speechTranscriptRef.current = combined;
-          setLiveSpeechCaption(combined);
-          if (combined) {
-            scheduleSilenceAutoSubmit();
+          if (fieldTarget) {
+            setKnownFacts((prev) => ({ ...prev, [fieldTarget]: combined }));
+          } else {
+            setLiveSpeechCaption(combined);
+            if (combined) scheduleSilenceAutoSubmit();
           }
         };
 
@@ -1303,17 +1562,17 @@ export default function App() {
             window.clearTimeout(speechSilenceTimerRef.current);
             speechSilenceTimerRef.current = null;
           }
-          // If browser SpeechRecognition fails (e.g. network/unsupported), fall back to MediaRecorder + VAD
           if (code === "network" || code === "service-not-allowed") {
-            const startedFallback = await startVadMediaRecorder();
+            const startedFallback = await startVadMediaRecorder(fieldTarget);
             if (startedFallback) return;
           }
           setOrbState("idle");
+          setFormFieldListening(null);
           setLiveSpeechCaption("");
           setStatusNote(
             code === "not-allowed"
-              ? "Microphone permission denied. Allow mic access or tap 'Type instead'."
-              : "Could not catch speech clearly. Tap the Voice Orb again or tap 'Type instead'."
+              ? "Microphone permission denied. Allow mic access or tap '+' to type."
+              : "Could not catch speech clearly. Tap the Voice Orb again or use '+' to type."
           );
         };
 
@@ -1326,6 +1585,16 @@ export default function App() {
             }
             const captured = speechTranscriptRef.current.trim();
             speechTranscriptRef.current = "";
+            const capturedField = fieldTargetRef.current;
+            fieldTargetRef.current = null;
+            setFormFieldListening(null);
+            if (capturedField) {
+              if (!captureCancelledRef.current && captured) {
+                setKnownFacts((prev) => ({ ...prev, [capturedField]: captured }));
+              }
+              setOrbState("idle");
+              return;
+            }
             if (!captureCancelledRef.current && captured) {
               void submitUserTurn({ text: captured });
             } else {
@@ -1336,19 +1605,24 @@ export default function App() {
 
         recognitionRef.current = rec;
         rec.start();
-        setOrbState("listening");
+        if (fieldTarget) {
+          setFormFieldListening(fieldTarget);
+        } else {
+          setOrbState("listening");
+        }
         return;
       } catch {
         // fall through to VAD MediaRecorder
       }
     }
 
-    const startedFallback = await startVadMediaRecorder();
+    const startedFallback = await startVadMediaRecorder(fieldTarget);
     if (!startedFallback) {
       setOrbState("idle");
-      setShowTypeBar(true);
+      setFormFieldListening(null);
+      setSheetOpen(true);
       setStatusNote(
-        "Voice capture is unavailable in this browser. Type your message or pick a sample below."
+        "Voice capture is unavailable in this browser. Type your message or pick a sample case."
       );
     }
   };
@@ -1360,7 +1634,7 @@ export default function App() {
       role: "agent",
       textLocal: WELCOME_HI,
       textEn: WELCOME_EN,
-      lang: "hi-IN",
+      langCode: "hi-IN",
     });
 
     setOrbState("speaking");
@@ -1387,7 +1661,7 @@ export default function App() {
     setStatusNote(null);
     if (orbState === "thinking") return;
 
-    // Barge-in: tapping orb while speaking immediately cancels TTS and starts listening
+    // Barge-in: tapping orb while speaking immediately cancels TTS and listens
     if (orbState === "speaking") {
       welcomeCancelledRef.current = true;
       stopAllAudio();
@@ -1395,18 +1669,44 @@ export default function App() {
       return;
     }
 
-    // Manual Tap-to-Stop while listening
     if (orbState === "listening") {
       stopListeningAndSubmit(false);
       return;
     }
 
-    // Idle: first tap plays bilingual welcome, subsequent taps go straight to listening
     if (!hasWelcomed && conversationFeed.length === 0) {
       playBilingualWelcomeThenListen();
     } else {
       void startListeningTurn();
     }
+  };
+
+  const handleEndVoiceToForm = async () => {
+    welcomeCancelledRef.current = true;
+    stopAllAudio();
+    stopListeningAndSubmit(true);
+
+    if (analysis) {
+      screenRef.current = "form";
+      setOrbState("idle");
+      setScreen("form");
+      return;
+    }
+
+    if (narrativeRef.current) {
+      setOrbState("thinking");
+      await callAnalyzeApi({
+        userText: narrativeRef.current,
+        forceDraftNow: true,
+        skipUserEcho: true,
+        openScreenAfter: "form",
+      });
+      return;
+    }
+
+    screenRef.current = "form";
+    setOrbState("idle");
+    setScreen("form");
   };
 
   const handleSelectDisambiguation = (cand: CandidateDepartment) => {
@@ -1427,40 +1727,52 @@ export default function App() {
     appendFeedTurn({
       role: "user",
       textLocal: cand.short_title,
-      lang: detectedLangRef.current || "en-IN",
+      langCode: detectedLangRef.current || "en-IN",
     });
 
     setOrbState("thinking");
-    void callLegacyAnalyzeFlow({
+    void callAnalyzeApi({
       userText: "",
       deptOverride: deptStub,
       skipUserEcho: true,
     });
   };
 
-  const handleSkipActiveQuestion = () => {
-    if (!activeQuestion) return;
-    stopAllAudio();
-    if (orbState === "listening") stopListeningAndSubmit(true);
-
-    const nextSkipped = [...skippedFieldsRef.current, activeQuestion.field];
-    skippedFieldsRef.current = nextSkipped;
-    setSkippedFields(nextSkipped);
-    setActiveQuestion(null);
-    activeQuestionRef.current = null;
-
-    setOrbState("thinking");
-    void callLegacyAnalyzeFlow({
-      userText: "",
-      skipUserEcho: true,
-    });
+  const handleChangeDepartment = async (dept: DepartmentInfo) => {
+    setShowDeptPicker(false);
+    setActiveDepartment(dept);
+    activeDeptRef.current = dept;
+    if (narrativeRef.current) {
+      setSyncingForm(true);
+      await callAnalyzeApi({
+        userText: narrativeRef.current,
+        deptOverride: dept,
+        forceDraftNow: true,
+        skipUserEcho: true,
+        openScreenAfter: "form",
+      });
+      setSyncingForm(false);
+    }
   };
 
-  const handleDraftNow = () => {
-    welcomeCancelledRef.current = true;
+  const handleConfirmFormToActions = async () => {
     stopAllAudio();
-    if (orbState === "listening") stopListeningAndSubmit(true);
-    void submitUserTurn({ text: narrativeRef.current, forceDraftNow: true });
+    if (formFieldListening) stopListeningAndSubmit(true);
+
+    if (narrativeRef.current) {
+      setSyncingForm(true);
+      await callAnalyzeApi({
+        userText: narrativeRef.current,
+        deptOverride: activeDeptRef.current,
+        forceDraftNow: true,
+        skipUserEcho: true,
+        openScreenAfter: "actions",
+      });
+      setSyncingForm(false);
+      return;
+    }
+
+    setScreen("actions");
   };
 
   const handleTypedSubmit = (e: React.FormEvent) => {
@@ -1469,14 +1781,16 @@ export default function App() {
     if (!val || orbState === "thinking") return;
     welcomeCancelledRef.current = true;
     stopAllAudio();
-    if (orbState === "listening") stopListeningAndSubmit(true);
+    stopListeningAndSubmit(true);
     setTypedInput("");
+    setSheetOpen(false);
     void submitUserTurn({ text: val });
   };
 
   const downloadPdf = async () => {
     if (!analysis || downloadingPdf) return;
     setDownloadingPdf(true);
+    setPdfDownloaded(false);
     setStatusNote(null);
     const fc = analysis.formal_complaint;
     try {
@@ -1519,6 +1833,7 @@ export default function App() {
       a.download = `NyayaDoot_${analysis.department.id}.pdf`;
       a.click();
       URL.revokeObjectURL(url);
+      setPdfDownloaded(true);
     } catch {
       setStatusNote("Could not download PDF. Please check server connection.");
     } finally {
@@ -1526,31 +1841,43 @@ export default function App() {
     }
   };
 
-  const copyToClipboard = async (text: string, idx: number) => {
+  const copyText = async (text: string, key: string | number, isTurn = false) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedIdx(idx);
-      window.setTimeout(() => setCopiedIdx(null), 1800);
+      if (isTurn) {
+        setCopiedTurnId(String(key));
+        window.setTimeout(() => setCopiedTurnId(null), 1600);
+      } else {
+        setCopiedIdx(Number(key));
+        window.setTimeout(() => setCopiedIdx(null), 1600);
+      }
     } catch {
-      setStatusNote("Copy failed — please select and copy the text manually.");
+      setStatusNote("Copy failed — please select and copy manually.");
     }
   };
 
   const resetSession = () => {
     welcomeCancelledRef.current = true;
     stopAllAudio();
-    if (orbState === "listening") stopListeningAndSubmit(true);
+    if (orbState === "listening" || formFieldListening) stopListeningAndSubmit(true);
     cleanupCaptureResources();
+    if (streamIntervalRef.current) {
+      window.clearInterval(streamIntervalRef.current);
+      streamIntervalRef.current = null;
+    }
 
-    setViewMode("session");
+    setScreen("chat");
     setOrbState("idle");
     setHasWelcomed(false);
     setDetectedLang(null);
     setDetectedLangLabel(null);
     detectedLangRef.current = null;
     setConversationFeed([]);
+    setStreamingTurnId(null);
+    setTurnLangView({});
     setKnownFacts({});
     knownFactsRef.current = {};
+    prevSavedCountRef.current = 0;
     setActiveDepartment(null);
     activeDeptRef.current = null;
     narrativeRef.current = "";
@@ -1560,52 +1887,59 @@ export default function App() {
     setSkippedFields([]);
     skippedFieldsRef.current = [];
     setAnalysis(null);
+    setShowDeptPicker(false);
+    setPdfDownloaded(false);
+    setSheetOpen(false);
     setStatusNote(null);
     setLiveSpeechCaption("");
     setTypedInput("");
   };
 
-  const visiblePresets = showAllPresets ? presets : presets.slice(0, 3);
-
-  const detectedBadgeText = detectedLang
+  const detectedHeaderLabel = detectedLang
     ? detectedLangLabel || LANG_BADGE_LABELS[detectedLang] || detectedLang
-    : null;
+    : "NyayaDoot · Auto Language";
 
-  const understoodChips: Array<{ label: string; value: string }> = [];
-  if (activeDepartment) {
-    understoodChips.push({
-      label: "Department",
-      value: activeDepartment.short_title || activeDepartment.name,
-    });
+  const activeFullDept =
+    allDepartments.find((d) => d.id === activeDepartment?.id) ||
+    analysis?.department ||
+    activeDepartment;
+
+  // Merge base form fields + department-specific required fields + any additional extracted keys
+  const formFieldsList: RequiredFieldDef[] = [];
+  const seenFormKeys = new Set<string>();
+  for (const f of BASE_FORM_FIELDS) {
+    seenFormKeys.add(f.key);
+    formFieldsList.push(f);
   }
-  for (const [k, v] of Object.entries(knownFacts)) {
-    if (typeof v === "string" && v.trim()) {
-      understoodChips.push({
+  for (const rf of activeFullDept?.required_fields || []) {
+    if (!seenFormKeys.has(rf.key)) {
+      seenFormKeys.add(rf.key);
+      formFieldsList.push(rf);
+    }
+  }
+  for (const k of Object.keys(knownFacts)) {
+    if (!seenFormKeys.has(k)) {
+      seenFormKeys.add(k);
+      formFieldsList.push({
+        key: k,
         label: FIELD_CHIP_LABELS[k] || k.replace(/_/g, " "),
-        value: v.trim(),
+        placeholder: "",
       });
     }
   }
 
-  const orbLabel =
-    orbState === "speaking"
-      ? "Speaking — Tap to Interrupt"
-      : orbState === "listening"
-      ? "Listening — Tap to Send"
-      : orbState === "thinking"
-      ? "Understanding..."
-      : hasWelcomed || conversationFeed.length > 0
-      ? "Tap to Reply"
-      : "Tap & Speak";
-
-  const orbSubHint =
-    orbState === "speaking"
-      ? "Listening starts automatically after NyayaDoot finishes speaking."
-      : orbState === "listening"
-      ? "Speak naturally — automatically submits after ~2s pause."
-      : orbState === "thinking"
-      ? "Extracting facts & matching verified Indian legal procedures..."
-      : "No login. Speak in Hindi, Bhojpuri, Telugu, Bengali, Marathi, or English.";
+  const categoryKey = activeFullDept?.category || "";
+  const fallbackHelpline = HELPLINE_BY_CATEGORY[categoryKey] || {
+    number: "1800-11-4000",
+    label: "CPGRAMS Public Grievance Helpline",
+  };
+  const activeHelplineNumber =
+    analysis?.portal_kit.urgent_banner?.helpline ||
+    activeFullDept?.urgent_banner?.helpline ||
+    activeFullDept?.helpline?.number ||
+    fallbackHelpline.number;
+  const activeHelplineLabel =
+    activeFullDept?.helpline?.label || fallbackHelpline.label;
 
   const summaryEnText =
     analysis && (analysis.language !== "en-IN" || analysis.spoken_summary_en)
@@ -1613,18 +1947,44 @@ export default function App() {
       : null;
 
   return (
-    <div className="container">
-      <header className="header">
-        <div className="brand">
-          <h1>
-            NyayaDoot <span>न्यायदूत</span>
-          </h1>
-          <p>Autonomous Voice Civic &amp; Legal Assistant</p>
+    <div className="app-shell">
+      {/* Minimal 52px Top Bar */}
+      <header className="top-bar">
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="New Session"
+          title="New Session"
+          onClick={resetSession}
+        >
+          =
+        </button>
+
+        <div className="top-status-pill" aria-live="polite">
+          {detectedLang && <span className="status-dot" />}
+          <span>{detectedHeaderLabel}</span>
         </div>
-        <div className="header-actions">
+
+        <div className="top-right-group">
           <button
             type="button"
-            className={`btn-mute ${isMuted ? "muted" : ""}`}
+            className={`form-counter-pill ${formPulse ? "pulse" : ""}`}
+            onClick={() => {
+              if (screen === "form") {
+                setScreen("chat");
+              } else {
+                void handleEndVoiceToForm();
+              }
+            }}
+            title="Open Auto-Filled Form"
+          >
+            📄 {savedFactsCount > 0 ? `${savedFactsCount} saved` : "Form"}
+          </button>
+
+          <button
+            type="button"
+            className={`icon-btn ${isMuted ? "muted" : ""}`}
+            aria-label={isMuted ? "Unmute voice" : "Mute voice"}
             onClick={() => {
               const nextMuted = !isMuted;
               setIsMuted(nextMuted);
@@ -1634,188 +1994,651 @@ export default function App() {
                 if (orbState === "speaking") setOrbState("idle");
               }
             }}
-            aria-label={isMuted ? "Unmute voice" : "Mute voice"}
           >
-            {isMuted ? "🔇 Muted" : "🔊 Voice"}
+            {isMuted ? "🔇" : "🔊"}
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Menu and Quick Samples"
+            onClick={() => setSheetOpen(true)}
+          >
+            ⋯
           </button>
         </div>
       </header>
 
-      {detectedBadgeText && (
-        <div className="detected-lang-row">
-          <span className="detected-lang-badge" aria-live="polite">
-            Detected: {detectedBadgeText}
-          </span>
-        </div>
-      )}
-
       {statusNote && (
-        <div className="banner-warn" role="status" aria-live="polite">
-          {statusNote}
+        <div className="status-toast" role="status" aria-live="polite">
+          <span>{statusNote}</span>
+          <button type="button" className="toast-close" onClick={() => setStatusNote(null)}>
+            ✕
+          </button>
         </div>
       )}
 
-      {viewMode === "session" && (
-        <>
-          <section className="card orb-stage">
-            <div className="orb-wrap">
+      {/* SCREEN 1: Voice Interaction Interface */}
+      {screen === "chat" && (
+        <main className="chat-screen">
+          <div className="editorial-stream" role="log" aria-live="polite">
+            {conversationFeed.length === 0 ? (
+              <div className="empty-editorial">
+                <div className="empty-badge">Zero-Login · Pan-India Voice</div>
+                <h2>Speak your problem in any language.</h2>
+                <p>
+                  Tap the glowing orb below and talk naturally in Hindi, Bhojpuri, Telugu,
+                  Bengali, Marathi, or English. NyayaDoot fills your legal petition automatically.
+                </p>
+              </div>
+            ) : (
+              conversationFeed.map((turn) => {
+                if (turn.role === "user") {
+                  return (
+                    <div key={turn.id} className="msg-user-row">
+                      <div className="msg-user-bubble">
+                        {turn.langLabel && <span className="msg-lang-tag">{turn.langLabel}</span>}
+                        <p>{turn.textLocal}</p>
+                        {turn.textEn && <p className="msg-user-en">{turn.textEn}</p>}
+                      </div>
+                    </div>
+                  );
+                }
+
+                const isStreaming = streamingTurnId === turn.id;
+                const words = turn.textLocal.trim().split(/\s+/);
+                const visibleLocal = isStreaming
+                  ? words.slice(0, streamingWordCount).join(" ")
+                  : turn.textLocal;
+                const viewMode = turnLangView[turn.id] || "both";
+                const copyPayload = [turn.textLocal, turn.textEn, turn.nextQuestion]
+                  .filter(Boolean)
+                  .join("\n");
+
+                return (
+                  <article key={turn.id} className="msg-agent-editorial">
+                    {/* (a) Empathetic response + legal guidance in User's Language + English */}
+                    {(viewMode === "both" || viewMode === "local" || !turn.textEn) && (
+                      <p className="agent-local-text">{visibleLocal}</p>
+                    )}
+                    {!isStreaming &&
+                      turn.textEn &&
+                      (viewMode === "both" || viewMode === "en") && (
+                        <p className="agent-en-text">{turn.textEn}</p>
+                      )}
+
+                    {/* (b) Animated inline "Saved to Form" micro-chips */}
+                    {!isStreaming && turn.savedChips && turn.savedChips.length > 0 && (
+                      <div className="saved-chips-row">
+                        {turn.savedChips.map((chip, idx) => (
+                          <span key={idx} className="saved-micro-chip">
+                            ✓ {chip.label}: {chip.value}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* (c) Highlighted single next question + compact action micro-icons */}
+                    {!isStreaming && turn.nextQuestion && (
+                      <div className="next-question-bar">
+                        {(viewMode === "both" || viewMode === "local" || !turn.nextQuestionEn) && (
+                          <p className="next-q-local">{turn.nextQuestion}</p>
+                        )}
+                        {turn.nextQuestionEn &&
+                          (viewMode === "both" || viewMode === "en") && (
+                            <p className="next-q-en">{turn.nextQuestionEn}</p>
+                          )}
+                      </div>
+                    )}
+
+                    {!isStreaming && (
+                      <div className="msg-micro-actions">
+                        <button
+                          type="button"
+                          className="micro-action-btn"
+                          onClick={() =>
+                            speakText(
+                              turn.nextQuestion || turn.textLocal,
+                              turn.langCode || detectedLang || "hi-IN",
+                              undefined,
+                              turn.nextQuestionEn || turn.textEn
+                            )
+                          }
+                        >
+                          🔊 Replay
+                        </button>
+                        <button
+                          type="button"
+                          className="micro-action-btn"
+                          onClick={() => copyText(copyPayload, turn.id, true)}
+                        >
+                          {copiedTurnId === turn.id ? "✓ Copied" : "📋 Copy"}
+                        </button>
+                        {turn.textEn && (
+                          <button
+                            type="button"
+                            className="micro-action-btn"
+                            onClick={() =>
+                              setTurnLangView((prev) => {
+                                const cur = prev[turn.id] || "both";
+                                const next: TurnLangView =
+                                  cur === "both" ? "en" : cur === "en" ? "local" : "both";
+                                return { ...prev, [turn.id]: next };
+                              })
+                            }
+                          >
+                            🌐 {viewMode === "both" ? "EN/Local" : viewMode.toUpperCase()}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                );
+              })
+            )}
+
+            {pendingDisambiguation && (
+              <div className="inline-disambig">
+                {pendingDisambiguation.map((cand) => (
+                  <button
+                    key={cand.id}
+                    type="button"
+                    className="disambig-option"
+                    disabled={orbState === "thinking"}
+                    onClick={() => handleSelectDisambiguation(cand)}
+                  >
+                    <strong>{cand.short_title}</strong>
+                    <span>{cand.portal}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {orbState === "thinking" && (
+              <div className="thinking-row" aria-live="polite">
+                <span className="thinking-dots">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span>Understanding issue &amp; legal route...</span>
+              </div>
+            )}
+
+            <div ref={feedEndRef} />
+          </div>
+
+          {/* Pinned Bottom Voice Dock */}
+          <div className="voice-dock-wrap">
+            {(liveSpeechCaption || orbState === "listening") && (
+              <div className="live-transcript-pill" aria-live="polite">
+                {liveSpeechCaption || "Listening... speak naturally in your language"}
+              </div>
+            )}
+
+            <div className="voice-dock-bar">
               <button
                 type="button"
-                className={`voice-orb ${orbState}`}
+                className="dock-btn"
+                aria-label="Open samples or type"
+                title="Samples & Type"
+                onClick={() => setSheetOpen(true)}
+              >
+                +
+              </button>
+
+              <button
+                type="button"
+                className="dock-btn"
+                aria-label="Open auto-filled form"
+                title="View Form"
+                onClick={() => void handleEndVoiceToForm()}
+              >
+                📄
+              </button>
+
+              <button
+                type="button"
+                className={`aurora-orb ${orbState}`}
                 style={
-                  orbState === "listening" && micLevel > 0.05
+                  orbState === "listening" && micLevel > 0.04
                     ? {
-                        boxShadow: `0 0 0 ${Math.round(8 + micLevel * 18)}px rgba(220, 38, 38, 0.22)`,
+                        transform: `scale(${(1 + micLevel * 0.14).toFixed(3)})`,
                       }
                     : undefined
                 }
                 disabled={orbState === "thinking"}
                 onClick={handleOrbTap}
-                aria-label={orbLabel}
+                aria-label={`Voice orb (${orbState})`}
               >
-                <span className="voice-orb-icon">
-                  {orbState === "thinking"
-                    ? "⏳"
-                    : orbState === "speaking"
-                    ? "🔊"
+                <span className="aurora-core" />
+                <span className="aurora-state-text">
+                  {orbState === "speaking"
+                    ? "Speaking"
                     : orbState === "listening"
-                    ? "⏹"
-                    : "🎙️"}
+                    ? "Listening"
+                    : orbState === "thinking"
+                    ? "Thinking"
+                    : "Speak"}
                 </span>
-                <span className="voice-orb-label">{orbLabel}</span>
               </button>
-              <p className="orb-hint">{orbSubHint}</p>
-            </div>
 
-            {liveSpeechCaption && (
-              <div className="live-interim-pill" aria-live="polite">
-                <span>Live:</span> {liveSpeechCaption}
-              </div>
-            )}
-
-            {understoodChips.length > 0 && (
-              <div className="understood-strip">
-                <div className="understood-head">
-                  <span>Understood So Far</span>
-                  {activeDepartment && (
-                    <button
-                      type="button"
-                      className="btn-draft-now"
-                      disabled={orbState === "thinking"}
-                      onClick={handleDraftNow}
-                    >
-                      Draft Now →
-                    </button>
-                  )}
-                </div>
-                <div className="understood-chips">
-                  {understoodChips.map((chip, idx) => (
-                    <span key={idx} className="understood-chip">
-                      <strong>{chip.label}:</strong> {chip.value}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {conversationFeed.length > 0 && (
-              <div className="chat-feed" role="log" aria-live="polite">
-                {conversationFeed.map((turn) => (
-                  <div key={turn.id} className={`chat-turn ${turn.role}`}>
-                    <div className="chat-role">
-                      {turn.role === "agent" ? "NyayaDoot" : "You"}
-                    </div>
-                    <div className="chat-bubble">
-                      <p className="bilingual-primary">{turn.textLocal}</p>
-                      {turn.textEn && <p className="bilingual-en">{turn.textEn}</p>}
-                    </div>
-                  </div>
-                ))}
-                <div ref={feedEndRef} />
-              </div>
-            )}
-
-            {pendingDisambiguation && (
-              <div className="disambig-box">
-                <div className="disambig-label">Tap the matching department:</div>
-                <div className="tap-cards">
-                  {pendingDisambiguation.map((cand) => (
-                    <button
-                      key={cand.id}
-                      type="button"
-                      className="tap-card"
-                      disabled={orbState === "thinking"}
-                      onClick={() => handleSelectDisambiguation(cand)}
-                    >
-                      <div className="tap-card-title">{cand.short_title}</div>
-                      <div className="tap-card-desc">{cand.description}</div>
-                      <div className="tap-card-portal">{cand.portal}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="session-controls">
               <button
                 type="button"
-                className="btn-link"
-                onClick={() => setShowTypeBar((prev) => !prev)}
+                className={`dock-btn ${orbState === "listening" ? "dock-active" : ""}`}
+                aria-label={orbState === "listening" ? "Stop mic" : "Start mic"}
+                title={orbState === "listening" ? "Stop & Send" : "Start Mic"}
+                disabled={orbState === "thinking"}
+                onClick={() => {
+                  if (orbState === "listening") {
+                    stopListeningAndSubmit(false);
+                  } else if (orbState === "speaking") {
+                    welcomeCancelledRef.current = true;
+                    stopAllAudio();
+                    void startListeningTurn();
+                  } else if (!hasWelcomed && conversationFeed.length === 0) {
+                    playBilingualWelcomeThenListen();
+                  } else {
+                    void startListeningTurn();
+                  }
+                }}
               >
-                {showTypeBar ? "Hide keyboard" : "⌨️ Type instead"}
+                {orbState === "listening" ? "⏹" : "🎙️"}
               </button>
-              {activeQuestion && (
+
+              <button
+                type="button"
+                className="dock-btn dock-end"
+                aria-label="End voice chat and open form"
+                title="Open Form View"
+                onClick={() => void handleEndVoiceToForm()}
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        </main>
+      )}
+
+      {/* SCREEN 2: In-Detail Auto-Filled Form View */}
+      {screen === "form" && (
+        <main className="subscreen-scroll slide-in">
+          <div className="subscreen-nav">
+            <button type="button" className="btn-back" onClick={() => setScreen("chat")}>
+              ← Back to Voice
+            </button>
+            <span className="subscreen-title">Auto-Filled Form</span>
+          </div>
+
+          {!analysis ? (
+            <section className="panel">
+              <h2>No Grievance Details Yet</h2>
+              <p className="muted-copy">
+                Speak your problem on the Voice screen or pick a sample case so NyayaDoot can
+                auto-fill your legal petition.
+              </p>
+              <button type="button" className="btn-solid-dark" onClick={() => setScreen("chat")}>
+                🎙️ Back to Voice Interaction
+              </button>
+            </section>
+          ) : (
+            <>
+              {/* 1. Bilingual Spoken Summary Banner */}
+              <section className="panel summary-banner">
+                <div className="panel-head">
+                  <h3>Spoken Summary</h3>
+                  <button
+                    type="button"
+                    className="btn-pill-soft"
+                    onClick={() =>
+                      speakText(
+                        analysis.spoken_summary,
+                        analysis.language,
+                        undefined,
+                        summaryEnText || undefined
+                      )
+                    }
+                  >
+                    🔊 Listen / Replay
+                  </button>
+                </div>
+                <p className="summary-local">{analysis.spoken_summary}</p>
+                {summaryEnText && summaryEnText !== analysis.spoken_summary && (
+                  <p className="summary-en-sub">{summaryEnText}</p>
+                )}
+              </section>
+
+              {/* 2. Department & Legal Route Card */}
+              <section className="panel">
+                <div className="panel-head">
+                  <h3>Department &amp; Legal Route</h3>
+                  <button
+                    type="button"
+                    className="btn-pill-soft"
+                    onClick={() => setShowDeptPicker((prev) => !prev)}
+                  >
+                    {showDeptPicker ? "Close" : "Change Department"}
+                  </button>
+                </div>
+
+                {analysis.portal_kit.urgent_banner && (
+                  <div className={`alert-strip ${analysis.portal_kit.urgent_banner.level}`}>
+                    <strong>{analysis.portal_kit.urgent_banner.title}</strong>
+                    <p>{analysis.portal_kit.urgent_banner.message}</p>
+                  </div>
+                )}
+
+                <div className="route-grid">
+                  <div>
+                    <span className="meta-label">Matched Department</span>
+                    <strong>{analysis.department.name}</strong>
+                  </div>
+                  <div>
+                    <span className="meta-label">Target Portal</span>
+                    <span>{analysis.department.portal}</span>
+                  </div>
+                  <div>
+                    <span className="meta-label">Expected SLA</span>
+                    <span>{analysis.portal_kit.sla_days} days</span>
+                  </div>
+                  <div>
+                    <span className="meta-label">Confidence</span>
+                    <span>{Math.round(analysis.confidence * 100)}%</span>
+                  </div>
+                  <div className="route-span">
+                    <span className="meta-label">Escalation Authority</span>
+                    <span>{analysis.department.escalation_authority}</span>
+                  </div>
+                </div>
+
+                {showDeptPicker && (
+                  <div className="dept-picker-list">
+                    {(allDepartments.length > 0
+                      ? allDepartments
+                      : analysis.candidate_departments.map((c) => ({
+                          id: c.id,
+                          name: c.name,
+                          short_title: c.short_title,
+                          portal: c.portal,
+                          portal_url: "",
+                          escalation_authority: "",
+                          sla_days: 30,
+                        }))
+                    ).map((dept) => (
+                      <button
+                        key={dept.id}
+                        type="button"
+                        className={`dept-pick-item ${
+                          dept.id === analysis.department.id ? "active" : ""
+                        }`}
+                        disabled={syncingForm}
+                        onClick={() => void handleChangeDepartment(dept)}
+                      >
+                        <strong>{dept.short_title || dept.name}</strong>
+                        <span>{dept.portal}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* 3. Auto-Filled Citizen & Case Details */}
+              <section className="panel">
+                <div className="panel-head">
+                  <h3>Citizen &amp; Case Details</h3>
+                  <span className="meta-label">{savedFactsCount} fields saved</span>
+                </div>
+
+                <div className="form-fields-stack">
+                  {formFieldsList.map((f) => {
+                    const val = knownFacts[f.key] || "";
+                    const isFieldRec = formFieldListening === f.key;
+                    return (
+                      <div key={f.key} className="form-field-row">
+                        <div className="form-field-label-bar">
+                          <label htmlFor={`form-${f.key}`}>{f.label}</label>
+                          {val.trim() && <span className="auto-tag">✓ Auto-filled</span>}
+                        </div>
+                        <div className="form-input-with-mic">
+                          <input
+                            id={`form-${f.key}`}
+                            value={val}
+                            placeholder={f.placeholder || "Enter detail"}
+                            onChange={(e) =>
+                              setKnownFacts((prev) => ({ ...prev, [f.key]: e.target.value }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className={`field-mic-btn ${isFieldRec ? "recording" : ""}`}
+                            aria-label={`Voice edit ${f.label}`}
+                            onClick={() => {
+                              if (isFieldRec) {
+                                stopListeningAndSubmit(false);
+                              } else {
+                                void startListeningTurn(f.key);
+                              }
+                            }}
+                          >
+                            {isFieldRec ? "⏹" : "🎙️"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* 4. Full Legal Petition Preview */}
+              <section className="panel">
+                <h3>Full Legal Petition Preview</h3>
+                <div className="petition-box">
+                  <p>
+                    <strong>To:</strong> {analysis.formal_complaint.addressee}
+                  </p>
+                  <p>
+                    <strong>Subject:</strong> {analysis.formal_complaint.subject}
+                  </p>
+                  <p>
+                    <strong>Statement of Facts:</strong>{" "}
+                    {analysis.formal_complaint.statement_of_facts}
+                  </p>
+                  <p>
+                    <strong>Relief Sought:</strong> {analysis.formal_complaint.relief_sought}
+                  </p>
+                </div>
+
+                <h4>Verified Statutory Provisions</h4>
+                <ul className="legal-ul">
+                  {analysis.verified_statutes.map((s) => (
+                    <li key={s.id}>
+                      <strong>{s.act}</strong> ({s.section}) — <span>{s.verified_source}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                <h4>Supporting Attachments Checklist</h4>
+                <ul className="checklist-ul">
+                  {analysis.formal_complaint.attachments.map((att, idx) => (
+                    <li key={idx}>☐ {att}</li>
+                  ))}
+                </ul>
+              </section>
+
+              <div className="sticky-cta-bar">
                 <button
                   type="button"
-                  className="btn-link"
-                  onClick={handleSkipActiveQuestion}
+                  className="btn-solid-dark btn-full"
+                  disabled={syncingForm}
+                  onClick={() => void handleConfirmFormToActions()}
                 >
-                  Skip this detail →
+                  {syncingForm ? "Updating Draft..." : "Confirm & Proceed to Actions →"}
                 </button>
-              )}
+              </div>
+            </>
+          )}
+        </main>
+      )}
+
+      {/* SCREEN 3: Final Action Hub */}
+      {screen === "actions" && analysis && (
+        <main className="subscreen-scroll slide-in">
+          <div className="subscreen-nav">
+            <button type="button" className="btn-back" onClick={() => setScreen("form")}>
+              ← Edit Form Details
+            </button>
+            <span className="subscreen-title">Final Action Hub</span>
+          </div>
+
+          <section className="action-hub-cards">
+            {/* 1. Download Form (PDF) */}
+            <div className="hub-card hub-primary">
+              <div className="hub-card-info">
+                <span className="hub-step-tag">Action 1 · Formal Petition</span>
+                <h2>Download Form (PDF)</h2>
+                <p>
+                  Tailored {analysis.department.short_title || analysis.department.name} legal
+                  petition with verified statutes and checklist.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn-solid-dark btn-full"
+                disabled={downloadingPdf}
+                onClick={downloadPdf}
+              >
+                {downloadingPdf
+                  ? "Generating PDF..."
+                  : pdfDownloaded
+                  ? "✓ Downloaded — Download Again"
+                  : "📄 Download Form (PDF)"}
+              </button>
             </div>
 
-            {showTypeBar && (
-              <form className="type-bar" onSubmit={handleTypedSubmit}>
-                <input
-                  value={typedInput}
-                  onChange={(e) => setTypedInput(e.target.value)}
-                  placeholder="Type your complaint or answer..."
-                />
-                <button
-                  type="submit"
-                  className="btn-primary btn-sm"
-                  disabled={!typedInput.trim() || orbState === "thinking"}
-                >
-                  Send
-                </button>
-              </form>
-            )}
+            {/* 2. Open Official Website */}
+            <div className="hub-card">
+              <div className="hub-card-info">
+                <span className="hub-step-tag">Action 2 · Official Portal</span>
+                <h2>Open Official Website</h2>
+                <p>
+                  {analysis.portal_kit.target_portal} · SLA {analysis.portal_kit.sla_days} days
+                </p>
+              </div>
+              <a
+                href={analysis.portal_kit.portal_url}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-teal-solid btn-full"
+              >
+                🌐 Open Official Website ↗
+              </a>
+            </div>
 
-            {presets.length > 0 && conversationFeed.length === 0 && (
-              <div className="preset-section">
-                <div className="preset-top-row">
-                  <span className="preset-heading">Or try a sample</span>
-                  {presets.length > 3 && (
-                    <button
-                      type="button"
-                      className="btn-link"
-                      onClick={() => setShowAllPresets((prev) => !prev)}
-                    >
-                      {showAllPresets ? "Show less" : `All ${presets.length}`}
-                    </button>
-                  )}
+            {/* 3. Call Helpline */}
+            <div className="hub-card hub-helpline">
+              <div className="hub-card-info">
+                <span className="hub-step-tag">Action 3 · Direct Support</span>
+                <h2>Call Helpline ({activeHelplineNumber})</h2>
+                <p>{activeHelplineLabel}</p>
+              </div>
+              <a href={`tel:${activeHelplineNumber}`} className="btn-helpline-solid btn-full">
+                📞 Call Helpline: {activeHelplineNumber}
+              </a>
+            </div>
+          </section>
+
+          {/* Copy-Ready Portal Kit */}
+          <section className="panel">
+            <div className="panel-head">
+              <h3>Copy-Ready Portal Kit</h3>
+              <span className="meta-label">
+                {analysis.portal_kit.character_count} / {analysis.portal_kit.character_limit} chars
+              </span>
+            </div>
+
+            {analysis.portal_kit.copy_fields.map((f, idx) => (
+              <div key={idx} className="portal-copy-item">
+                <div className="portal-copy-head">
+                  <strong>{f.label}</strong>
+                  <button
+                    type="button"
+                    className="btn-pill-soft"
+                    onClick={() => copyText(f.value, idx, false)}
+                  >
+                    {copiedIdx === idx ? "✓ Copied" : "Copy"}
+                  </button>
                 </div>
-                <div className="preset-row">
-                  {visiblePresets.map((p) => (
+                <div className="portal-copy-val">{f.value}</div>
+              </div>
+            ))}
+          </section>
+
+          <div className="footer-action-row">
+            <button type="button" className="btn-outline" onClick={() => setScreen("form")}>
+              ← Edit Form Details
+            </button>
+            <button type="button" className="btn-solid-dark" onClick={resetSession}>
+              Start New Session
+            </button>
+          </div>
+        </main>
+      )}
+
+      {/* Bottom Sheet (+ / ⋯): Quick Demo Presets & Manual Type Input */}
+      {sheetOpen && (
+        <div
+          className="sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Samples and Type Input"
+          onClick={() => setSheetOpen(false)}
+        >
+          <div className="bottom-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <div className="sheet-head">
+              <strong>Type or Try a Sample Case</strong>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close sheet"
+                onClick={() => setSheetOpen(false)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form className="sheet-type-form" onSubmit={handleTypedSubmit}>
+              <textarea
+                rows={3}
+                value={typedInput}
+                onChange={(e) => setTypedInput(e.target.value)}
+                placeholder="Type your grievance or answer in any Indian language..."
+              />
+              <button
+                type="submit"
+                className="btn-solid-dark btn-full"
+                disabled={!typedInput.trim() || orbState === "thinking"}
+              >
+                Send to NyayaDoot →
+              </button>
+            </form>
+
+            {presets.length > 0 && (
+              <div className="sheet-presets">
+                <span className="meta-label">Quick Demo Presets</span>
+                <div className="sheet-preset-list">
+                  {presets.map((p) => (
                     <button
                       key={p.id}
                       type="button"
-                      className="btn-chip"
-                      disabled={orbState === "thinking"}
+                      className="sheet-preset-btn"
                       onClick={() => {
+                        setSheetOpen(false);
+                        screenRef.current = "chat";
+                        setScreen("chat");
                         welcomeCancelledRef.current = true;
                         stopAllAudio();
+                        stopListeningAndSubmit(true);
                         applyDetectedLanguage(p.language);
                         void submitUserTurn({
                           text: p.text,
@@ -1829,184 +2652,8 @@ export default function App() {
                 </div>
               </div>
             )}
-          </section>
-        </>
-      )}
-
-      {viewMode === "output" && analysis && (
-        <>
-          {analysis.portal_kit.urgent_banner && (
-            <div className={`urgent-banner ${analysis.portal_kit.urgent_banner.level}`}>
-              <div className="urgent-title">{analysis.portal_kit.urgent_banner.title}</div>
-              <p>{analysis.portal_kit.urgent_banner.message}</p>
-              {analysis.portal_kit.urgent_banner.helpline && (
-                <a
-                  className="btn-helpline"
-                  href={`tel:${analysis.portal_kit.urgent_banner.helpline}`}
-                >
-                  📞 Call {analysis.portal_kit.urgent_banner.helpline}
-                </a>
-              )}
-            </div>
-          )}
-
-          <section className="card summary-card">
-            <div className="summary-header">
-              <h2>1. Short Summary</h2>
-              <button
-                type="button"
-                className="btn-secondary btn-sm"
-                onClick={() =>
-                  speakText(
-                    analysis.spoken_summary,
-                    analysis.language,
-                    undefined,
-                    summaryEnText || undefined
-                  )
-                }
-              >
-                🔊 Listen
-              </button>
-            </div>
-            <div className="summary-text">
-              <p className="bilingual-primary">{analysis.spoken_summary}</p>
-              {summaryEnText && summaryEnText !== analysis.spoken_summary && (
-                <p className="bilingual-en summary-en">{summaryEnText}</p>
-              )}
-            </div>
-            <div className="meta-row">
-              <span>
-                <strong>Department:</strong>{" "}
-                {analysis.department.short_title || analysis.department.name}
-              </span>
-              <span>
-                <strong>Timeline:</strong> {analysis.portal_kit.sla_days} days
-              </span>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="summary-header">
-              <h2>2. Formal Complaint</h2>
-              <button
-                type="button"
-                className="btn-primary btn-sm"
-                disabled={downloadingPdf}
-                onClick={downloadPdf}
-              >
-                {downloadingPdf ? "Generating PDF..." : "📄 Download PDF"}
-              </button>
-            </div>
-
-            <div className="tab-bar">
-              <button
-                type="button"
-                className={`tab-btn ${outputTab === "complaint" ? "active" : ""}`}
-                onClick={() => setOutputTab("complaint")}
-              >
-                Formal Draft
-              </button>
-              <button
-                type="button"
-                className={`tab-btn ${outputTab === "portal" ? "active" : ""}`}
-                onClick={() => setOutputTab("portal")}
-              >
-                Portal Copy Kit
-              </button>
-            </div>
-
-            {outputTab === "complaint" && (
-              <div className="complaint-preview">
-                <div className="draft-block">
-                  <strong>To:</strong> {analysis.formal_complaint.addressee}
-                </div>
-                <div className="draft-block">
-                  <strong>Subject:</strong> {analysis.formal_complaint.subject}
-                </div>
-                <div className="draft-block">
-                  <strong>Statement of Facts:</strong>
-                  <p>{analysis.formal_complaint.statement_of_facts}</p>
-                </div>
-                <div className="draft-block">
-                  <strong>Relief Sought:</strong>
-                  <p>{analysis.formal_complaint.relief_sought}</p>
-                </div>
-
-                <h3>Legal Basis</h3>
-                <ul className="statute-list">
-                  {analysis.verified_statutes.map((s) => (
-                    <li key={s.id}>
-                      <strong>{s.act}</strong> ({s.section}) — {s.verified_source}
-                    </li>
-                  ))}
-                </ul>
-
-                <h3>Attachments Checklist</h3>
-                <ul className="attachment-list">
-                  {analysis.formal_complaint.attachments.map((att, i) => (
-                    <li key={i}>☐ {att}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {outputTab === "portal" && (
-              <div className="portal-kit">
-                <div className="portal-top">
-                  <div>
-                    <strong>Portal:</strong> {analysis.portal_kit.target_portal}
-                  </div>
-                  <a
-                    href={analysis.portal_kit.portal_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="btn-portal-link"
-                  >
-                    Open Portal ↗
-                  </a>
-                </div>
-
-                <div className="char-badge">
-                  {analysis.portal_kit.character_count} / {analysis.portal_kit.character_limit}{" "}
-                  characters
-                </div>
-
-                {analysis.portal_kit.copy_fields.map((f, idx) => (
-                  <div key={idx} className="copy-field">
-                    <div className="copy-field-head">
-                      <strong>{f.label}</strong>
-                      <button
-                        type="button"
-                        className="btn-copy"
-                        onClick={() => copyToClipboard(f.value, idx)}
-                      >
-                        {copiedIdx === idx ? "✓ Copied" : "Copy"}
-                      </button>
-                    </div>
-                    <div className="copy-field-val">{f.value}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="actions">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => {
-                  stopAllAudio();
-                  setViewMode("session");
-                  setOrbState("idle");
-                }}
-              >
-                ← Back to Session
-              </button>
-              <button type="button" className="btn-primary" onClick={resetSession}>
-                🎙️ New Voice Session
-              </button>
-            </div>
-          </section>
-        </>
+          </div>
+        </div>
       )}
     </div>
   );
