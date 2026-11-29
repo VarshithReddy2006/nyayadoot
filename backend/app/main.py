@@ -6,6 +6,26 @@ import os
 from pathlib import Path
 from typing import Any
 
+
+def _load_local_env() -> None:
+    """Load root .env and backend/.env for local uvicorn runs without overriding OS env."""
+    root_dir = Path(__file__).resolve().parents[2]
+    for env_path in (root_dir / ".env", root_dir / "backend" / ".env"):
+        if not env_path.exists():
+            continue
+        for raw in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and val and not val.startswith("your_"):
+                os.environ.setdefault(key, val)
+
+
+_load_local_env()
+
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -15,6 +35,8 @@ from pydantic import BaseModel, Field
 from .extractor import (
     LANGUAGE_PROMPTS,
     analyze_grievance,
+    extract_single_field,
+    parse_voice_edit_command,
     synthesize_speech_bytes,
     transcribe_audio_bytes,
 )
@@ -85,6 +107,25 @@ DEMO_PRESETS = [
         "language": "en-IN",
         "text": "My money ₹8,000 got deducted through UPI yesterday and nobody is helping me get it back.",
     },
+    {
+        "id": "mgnrega_wages",
+        "title": "MGNREGA Unpaid Wages (Hindi)",
+        "language": "hi-IN",
+        "text": (
+            "Main Ramkhelawan Yadav, Vaishali zile ke Raghopur panchayat se bol raha hoon. "
+            "Hamne is mahine 22 din kaam kiya lekin 45 din ho gaye, ek bhi paisa nahi aaya. "
+            "Job card number JH-05-003-021-000119 hai aur Gram Pradhan kuch nahi kar raha."
+        ),
+    },
+    {
+        "id": "civic_water",
+        "title": "Civic Water Leak & Drain Block (Hindi/English)",
+        "language": "hi-IN",
+        "text": (
+            "Mera naam Ramesh Kumar hai, Ward 8, Secunderabad se. Hamari gali mein pichle 3 weeks se "
+            "drinking water pipeline leak ho rahi hai aur nali ka ganda paani peene ke paani mein mil raha hai."
+        ),
+    },
 ]
 
 
@@ -97,6 +138,28 @@ class AnalyzeRequest(BaseModel):
     selected_department_id: str | None = None
     field_values: dict[str, str] | None = None
     skipClarify: bool = False
+    wispr_flow_mode: bool = Field(
+        default=False,
+        description=(
+            "Set true when the text was dictated via Wispr Flow (already transcribed). "
+            "Skips server-side STT and treats req.text as the authoritative transcript."
+        ),
+    )
+
+
+class VoiceEditRequest(BaseModel):
+    command: str = Field(..., min_length=1)
+    text: str = Field(..., min_length=1)
+    language: str = Field(default="en-IN")
+    selected_department_id: str | None = None
+    field_values: dict[str, str] = Field(default_factory=dict)
+
+
+class ExtractFieldRequest(BaseModel):
+    field_key: str = Field(..., min_length=1)
+    spoken_answer: str = Field(..., min_length=1)
+    field_label: str = ""
+    language: str = Field(default="hi-IN")
 
 
 class TtsRequest(BaseModel):
@@ -125,10 +188,14 @@ class PdfRequest(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    has_key = any(bool(os.getenv(k)) for k in ("OPENAI_API_KEY", "GEMINI_API_KEY", "SARVAM_API_KEY"))
+    has_key = any(
+        bool(os.getenv(k))
+        for k in ("GROQ_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "SARVAM_API_KEY")
+    )
     return {
         "status": "ok",
         "app": "NyayaDoot",
+        "version": "0.4.0",
         "mode": "cloud-ai-enhanced" if has_key else "local-verified-kb",
         "key_configured": has_key,
         "key_message": (
@@ -138,6 +205,12 @@ def health() -> dict[str, Any]:
         ),
         "departments_loaded": len(DEPARTMENTS),
         "statutes_loaded": len(STATUTES),
+        "wispr_flow_compatible": True,
+        "wispr_flow_note": (
+            "NyayaDoot accepts pre-transcribed text from Wispr Flow dictation via "
+            "POST /api/analyze with wispr_flow_mode=true — skips server-side STT "
+            "and treats req.text as the final transcript."
+        ),
     }
 
 
@@ -148,6 +221,8 @@ def languages() -> list[dict[str, str]]:
             "code": code,
             "label": cfg["label"],
             "welcome_voice": cfg["welcome_voice"],
+            "confirm_ask": cfg["confirm_ask"],
+            "next_step_voice": cfg["next_step_voice"],
         }
         for code, cfg in LANGUAGE_PROMPTS.items()
     ]
@@ -165,7 +240,7 @@ def presets() -> list[dict[str, str]]:
 
 @app.post("/api/analyze")
 def analyze(req: AnalyzeRequest) -> dict[str, Any]:
-    return analyze_grievance(
+    result = analyze_grievance(
         text=req.text,
         language=req.language,
         complainant_name=req.complainant_name,
@@ -173,6 +248,45 @@ def analyze(req: AnalyzeRequest) -> dict[str, Any]:
         duration=req.duration,
         selected_department_id=req.selected_department_id,
         field_values=req.field_values,
+    )
+    if req.wispr_flow_mode:
+        result["wispr_flow_mode"] = True
+        result["stt_source"] = "wispr_flow_dictation"
+    return result
+
+
+@app.post("/api/voice-edit")
+def voice_edit(req: VoiceEditRequest) -> dict[str, Any]:
+    parsed = parse_voice_edit_command(
+        command=req.command,
+        language=req.language,
+        current_fields=req.field_values,
+    )
+    updated_fields = dict(req.field_values)
+    if parsed.get("matched") and parsed.get("field") and parsed.get("value"):
+        updated_fields[parsed["field"]] = parsed["value"]
+
+    result = analyze_grievance(
+        text=req.text,
+        language=req.language,
+        selected_department_id=req.selected_department_id,
+        field_values=updated_fields,
+    )
+    result["voice_edit"] = {
+        "matched": bool(parsed.get("matched")),
+        "updated_field": parsed.get("field"),
+        "updated_value": parsed.get("value"),
+    }
+    return result
+
+
+@app.post("/api/extract-field")
+def extract_field(req: ExtractFieldRequest) -> dict[str, Any]:
+    return extract_single_field(
+        field_key=req.field_key,
+        spoken_answer=req.spoken_answer,
+        field_label=req.field_label,
+        language=req.language,
     )
 
 
