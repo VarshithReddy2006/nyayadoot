@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ def _load_local_env() -> None:
 
 _load_local_env()
 
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -37,13 +38,14 @@ from .extractor import (
     analyze_grievance,
     extract_single_field,
     parse_voice_edit_command,
+    run_agent_turn,
     synthesize_speech_bytes,
     transcribe_audio_bytes,
 )
 from .kb import DEPARTMENTS, STATUTES
 from .pdf_gen import build_petition_pdf
 
-app = FastAPI(title="NyayaDoot API", version="0.3.0")
+app = FastAPI(title="NyayaDoot API", version="0.4.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -238,6 +240,24 @@ def presets() -> list[dict[str, str]]:
     return DEMO_PRESETS
 
 
+def _parse_bool_flag(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    return str(val or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_json_field(raw: Any, expected_type: type, default: Any) -> Any:
+    if isinstance(raw, expected_type):
+        return raw
+    if raw is None:
+        return default
+    try:
+        parsed = json.loads(str(raw))
+        return parsed if isinstance(parsed, expected_type) else default
+    except Exception:
+        return default
+
+
 @app.post("/api/analyze")
 def analyze(req: AnalyzeRequest) -> dict[str, Any]:
     result = analyze_grievance(
@@ -248,11 +268,72 @@ def analyze(req: AnalyzeRequest) -> dict[str, Any]:
         duration=req.duration,
         selected_department_id=req.selected_department_id,
         field_values=req.field_values,
+        skip_clarify=req.skipClarify,
     )
     if req.wispr_flow_mode:
         result["wispr_flow_mode"] = True
         result["stt_source"] = "wispr_flow_dictation"
     return result
+
+
+@app.post("/api/agent/turn")
+async def agent_turn(request: Request) -> dict[str, Any]:
+    content_type = (request.headers.get("content-type") or "").lower()
+    audio_bytes: bytes | None = None
+    filename = "turn.webm"
+    audio_content_type = "audio/webm"
+    text_val: str | None = None
+    language = "auto"
+    history: list[dict[str, Any]] = []
+    known_facts: dict[str, str] = {}
+    selected_department_id: str | None = None
+    force_draft = False
+    wispr_flow_mode = False
+
+    if "application/json" in content_type:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        if isinstance(payload, dict):
+            raw_t = payload.get("text")
+            text_val = str(raw_t) if raw_t is not None else None
+            language = str(payload.get("language") or "auto")
+            history = _parse_json_field(payload.get("history"), list, [])
+            known_facts = _parse_json_field(payload.get("known_facts"), dict, {})
+            sel = payload.get("selected_department_id")
+            selected_department_id = str(sel).strip() if sel else None
+            force_draft = _parse_bool_flag(payload.get("force_draft"))
+            wispr_flow_mode = _parse_bool_flag(payload.get("wispr_flow_mode"))
+    else:
+        form = await request.form()
+        raw_audio = form.get("audio")
+        if hasattr(raw_audio, "read"):
+            audio_bytes = await raw_audio.read()
+            filename = getattr(raw_audio, "filename", None) or "turn.webm"
+            audio_content_type = getattr(raw_audio, "content_type", None) or "audio/webm"
+        raw_t = form.get("text")
+        text_val = str(raw_t) if raw_t is not None else None
+        language = str(form.get("language") or "auto")
+        history = _parse_json_field(form.get("history"), list, [])
+        known_facts = _parse_json_field(form.get("known_facts"), dict, {})
+        sel = form.get("selected_department_id")
+        selected_department_id = str(sel).strip() if sel else None
+        force_draft = _parse_bool_flag(form.get("force_draft"))
+        wispr_flow_mode = _parse_bool_flag(form.get("wispr_flow_mode"))
+
+    return run_agent_turn(
+        text=text_val,
+        audio_bytes=audio_bytes,
+        filename=filename,
+        content_type=audio_content_type,
+        language=language,
+        history=history,
+        known_facts=known_facts,
+        selected_department_id=selected_department_id,
+        force_draft=force_draft,
+        wispr_flow_mode=wispr_flow_mode,
+    )
 
 
 @app.post("/api/voice-edit")
