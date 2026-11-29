@@ -3,7 +3,13 @@
     "id": "statute_rti_2005",
     "act": "Right to Information Act, 2005",
     "section": "Section 6(1) & Section 7(1)",
-    "applicable_categories": ["rti_transparency", "pension_welfare", "civic_water_sanitation", "civic_electricity"],
+    "applicable_categories": [
+      "rti_transparency",
+      "pension_welfare",
+      "civic_water_sanitation",
+      "civic_electricity",
+      "edistrict_rtps_delay"
+    ],
     "summary": "Entitles any citizen to request official records, file status, and action-taken reports from a Public Information Officer (PIO), who must respond within 30 days (48 hours if life or liberty is involved).",
     "verified_source": "India Code — Act No. 22 of 2005"
   },
@@ -11,15 +17,22 @@
     "id": "statute_rtps",
     "act": "State Right to Public Services (RTPS) Act",
     "section": "Notified Service Delivery Timelines & First Appeal Provisions",
-    "applicable_categories": ["pension_welfare", "civic_water_sanitation"],
-    "summary": "Mandates time-bound delivery of notified citizen services (such as social security pensions, caste/income certificates, and municipal utilities) with accountability for unexplained delays.",
+    "applicable_categories": [
+      "pension_welfare",
+      "civic_water_sanitation",
+      "edistrict_rtps_delay"
+    ],
+    "summary": "Mandates time-bound delivery of notified citizen services (such as social security pensions, caste/income/domicile certificates, land mutation, and municipal utilities) with statutory penalties for unexplained delays.",
     "verified_source": "State e-District / RTPS Citizen Charter"
   },
   {
     "id": "statute_cpa_2019",
     "act": "Consumer Protection Act, 2019",
     "section": "Section 2(11) (Deficiency of Service) & Section 35 (District Commission)",
-    "applicable_categories": ["consumer_dispute"],
+    "applicable_categories": [
+      "consumer_dispute",
+      "health_pmjay_hospital"
+    ],
     "summary": "Protects consumers against unfair trade practices, defective goods, overcharging, and deficiency in services, allowing complaints to be filed electronically via E-Daakhil.",
     "verified_source": "India Code — Act No. 35 of 2019"
   },
@@ -27,15 +40,83 @@
     "id": "statute_electricity_2003",
     "act": "Electricity Act, 2003",
     "section": "Section 42(5) & Section 42(6) — CGRF & Ombudsman",
-    "applicable_categories": ["civic_electricity"],
+    "applicable_categories": [
+      "civic_electricity"
+    ],
     "summary": "Requires every electricity distribution licensee to establish a Consumer Grievance Redressal Forum (CGRF) and provides escalation to an Electricity Ombudsman for unresolved supply or billing disputes.",
     "verified_source": "India Code — Act No. 36 of 2003"
+  },
+  {
+    "id": "statute_rbi_ombudsman_2021",
+    "act": "Reserve Bank - Integrated Ombudsman Scheme, 2021",
+    "section": "Clauses 8, 9 & 10 — Grounds of Complaint & 30-Day Bank Escalation Rule",
+    "applicable_categories": [
+      "banking_upi_rbi"
+    ],
+    "summary": "Provides cost-free, expeditious redressal against banks, NBFCs, and payment system participants for failed UPI/digital transactions, unauthorized debits, or wrong charges if unresolved by the bank within 30 days.",
+    "verified_source": "Reserve Bank of India — Notification Ref. CEPD.PRD.No.S873/13.01.001/2021-22"
+  },
+  {
+    "id": "statute_it_act_2000",
+    "act": "Information Technology Act, 2000",
+    "section": "Section 66C (Identity Theft) & Section 66D (Cheating by Personation)",
+    "applicable_categories": [
+      "cyber_scam_1930"
+    ],
+    "summary": "Criminalizes fraudulent or dishonest use of electronic signatures, passwords, or unique identification features (OTP/UPI credentials) and cheating by personation using a computer or communication device.",
+    "verified_source": "India Code — Act No. 21 of 2000"
+  },
+  {
+    "id": "statute_nfsa_2013",
+    "act": "National Food Security Act, 2013",
+    "section": "Sections 14, 15 & 16 — Internal Grievance Redressal & DGRO",
+    "applicable_categories": [
+      "pds_ration_nfsa"
+    ],
+    "summary": "Guarantees subsidized foodgrain entitlements to AAY and Priority Households and mandates every State Government to appoint a District Grievance Redressal Officer (DGRO) for timely redressal of ration denials.",
+    "verified_source": "India Code — Act No. 20 of 2013"
+  },
+  {
+    "id": "statute_mgnrega_2005",
+    "act": "Mahatma Gandhi National Rural Employment Guarantee Act, 2005",
+    "section": "Section 3(3) & Schedule II — 15-Day Wage Payment & Delay Compensation",
+    "applicable_categories": [
+      "mgnrega_labour_wages"
+    ],
+    "summary": "Mandates disbursement of daily wages within 15 days of completion of the muster roll work period, failing which workers are entitled to delay compensation / unemployment allowance.",
+    "verified_source": "India Code — Act No. 42 of 2005"
+  },
+  {
+    "id": "statute_bnss_2023",
+    "act": "Bharatiya Nagarik Suraksha Sanhita (BNSS), 2023",
+    "section": "Section 173(1) & Section 173(4) — Application to SP on FIR Refusal",
+    "applicable_categories": [
+      "police_fir_refusal"
+    ],
+    "summary": "Empowers any person aggrieved by a police station officer's refusal to record information of a cognizable offence under Section 173(1) to send the substance of such information in writing and by post to the Superintendent of Police.",
+    "verified_source": "India Code — Act No. 46 of 2023"
+  },
+  {
+    "id": "statute_pmjay_guidelines",
+    "act": "Ayushman Bharat PM-JAY Beneficiary & Hospital Empanelment Guidelines",
+    "section": "Zero-Balance Cashless Mandate & NHA CGRMS Grievance Framework",
+    "applicable_categories": [
+      "health_pmjay_hospital"
+    ],
+    "summary": "Prohibits PM-JAY empanelled hospitals from denying covered secondary/tertiary care or demanding out-of-pocket charges from eligible beneficiaries, with time-bound grievance redressal via CGRMS.",
+    "verified_source": "National Health Authority (NHA) — PM-JAY Operational Guidelines"
   },
   {
     "id": "statute_cpgrams_charter",
     "act": "CPGRAMS Citizen Grievance Redressal Framework",
     "section": "DARPG Centralized Public Grievance Redress & Monitoring Guidelines",
-    "applicable_categories": ["pension_welfare", "civic_water_sanitation", "civic_electricity", "rti_transparency"],
+    "applicable_categories": [
+      "pension_welfare",
+      "civic_water_sanitation",
+      "civic_electricity",
+      "rti_transparency",
+      "edistrict_rtps_delay"
+    ],
     "summary": "Provides a unified national grievance docket for citizens against Central and State departments, with a standard 21–30 day redressal tracking timeline.",
     "verified_source": "Department of Administrative Reforms & Public Grievances (DARPG)"
   }
