@@ -388,7 +388,14 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     for key, val in details.items():
         if key in skip_keys or not val:
             continue
-        label = FIELD_DISPLAY_LABELS.get(key, key.replace("_", " ").title())
+        if key == "incident_date":
+            label = (
+                "Incident / Transaction Date"
+                if template in {"rbi_ombudsman", "cyber_1930", "consumer_edaakhil"}
+                else "Issue Start / Incident Date"
+            )
+        else:
+            label = FIELD_DISPLAY_LABELS.get(key, key.replace("_", " ").title())
         table_rows.append([label, str(val)])
 
     table_rows.append(["Target Official Portal", str(portal)])

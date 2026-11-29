@@ -527,16 +527,59 @@ def _extract_duration(text: str) -> str | None:
 
 
 def _extract_location(text: str) -> str | None:
+    cleaned = _clean_civic_transcript(text)
+    # 1. Explicit "Ward No. 14[, Locality[, City]]" or "<Locality> Ward [No. 14]"
+    m_ward = re.search(
+        r"(?:\b([A-Za-z][A-Za-z.\s]{1,28}?)\s+)?\bward\s*(?:no\.?|number|#)?\s*(\d+)(?:\s*(?:,|\bin\b|\bat\b)?\s*([A-Za-z][A-Za-z.\s]{1,35}?))?(?=\s*(?:,|\b(?:mein|me|se|ko|ki|ka|for|since|is|hai|water|paani|pani|complaint|problem|lodge|nahi)\b|$))",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if m_ward:
+        pre = (m_ward.group(1) or "").strip(" ,.")
+        num = m_ward.group(2).strip()
+        post = (m_ward.group(3) or "").strip(" ,.")
+        stop_words = {
+            "my", "in", "at", "from", "the", "this", "that", "our", "hamara", "mera",
+            "mere", "is", "hai", "and", "of", "mein", "me", "se", "ko", "ki", "ka",
+        }
+        pre_words = [w for w in pre.lower().split() if w]
+        post_words = [w for w in post.lower().split() if w]
+        if (
+            pre
+            and pre.lower() not in stop_words
+            and not any(w in ("paani", "water", "complaint", "problem", "lodge", "in", "from") for w in pre_words)
+        ):
+            base = f"Ward No. {num}, {pre.title()}"
+        else:
+            base = f"Ward No. {num}"
+        if (
+            post
+            and post.lower() not in stop_words
+            and not any(w in ("paani", "water", "complaint", "problem", "lodge", "nahi", "days", "months", "weeks", "mein", "se") for w in post_words)
+        ):
+            return f"{base}, {post.title()}"
+        return base
+
+    m_named_ward = re.search(
+        r"\b([A-Za-z][A-Za-z.\s]{2,30}?)\s+ward\b",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if m_named_ward:
+        cand = m_named_ward.group(1).strip(" ,.")
+        if cand.lower() not in {"my", "the", "this", "that", "our", "in", "at", "from", "which", "your"}:
+            return f"{cand.title()} Ward"
+
     m = re.search(
-        r"(?:ward\s*\d+(?:\s*,\s*[A-Za-z]+)?|sector\s*\d+(?:\s*,\s*[A-Za-z]+)?|block\s*[A-Za-z0-9]+|district\s*[A-Za-z]+)",
-        text,
+        r"(?:sector\s*(?:no\.?|number|#)?\s*\d+(?:\s*,\s*[A-Za-z][A-Za-z\s]{1,25})?|block\s*[A-Za-z0-9]+(?:\s*,\s*[A-Za-z][A-Za-z\s]{1,25})?|district\s*[A-Za-z][A-Za-z\s]{1,25})",
+        cleaned,
         re.IGNORECASE,
     )
     if m:
-        return m.group(0).strip()
+        return m.group(0).strip(" ,.")
     m_zila = re.search(
         r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:zile|jile|district)\b(?:.*?\b([A-Z][a-z]+)\s+panchayat\b)?",
-        text,
+        cleaned,
         re.IGNORECASE,
     )
     if m_zila:
@@ -545,7 +588,7 @@ def _extract_location(text: str) -> str | None:
         return m_zila.group(1).strip()
     m_post = re.search(
         r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:se|mein|me)\b",
-        text,
+        cleaned,
     )
     if m_post:
         val = m_post.group(1).strip()
@@ -553,7 +596,7 @@ def _extract_location(text: str) -> str | None:
             return val
     m2 = re.search(
         r"\b(?:from|in|at|se)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b",
-        text,
+        cleaned,
     )
     if m2:
         val = m2.group(1).strip()
@@ -578,9 +621,11 @@ def _extract_location(text: str) -> str | None:
 
 
 _VAGUE_LOCATIONS = {
-    "my area", "mere area", "area", "here", "there", "yahan", "wahan", "idhar",
-    "udhar", "hamare yahan", "humare yahan", "my place", "nearby", "local",
-    "मेरे एरिया", "मेरा एरिया", "मेरे क्षेत्र", "हमारे यहां", "यहाँ", "यहां", "मेरा इलाका",
+    "my area", "mere area", "area", "my locality", "mere locality", "locality",
+    "here", "there", "yahan", "wahan", "idhar", "udhar", "hamare yahan",
+    "humare yahan", "my place", "nearby", "local", "ilaka", "my ilaka",
+    "मेरे एरिया", "मेरा एरिया", "मेरे क्षेत्र", "हमारे यहां", "यहाँ", "यहां",
+    "मेरा इलाका", "मेरे लोकालटी", "मेरे लोकैलिटी",
 }
 
 
@@ -588,21 +633,27 @@ def _is_vague_location(val: str | None) -> bool:
     if not val:
         return True
     norm = " ".join(val.strip().lower().split())
-    return norm in _VAGUE_LOCATIONS or norm.startswith("mere area") or norm.startswith("my area")
+    return (
+        norm in _VAGUE_LOCATIONS
+        or norm.startswith("mere area")
+        or norm.startswith("my area")
+        or norm.startswith("mere locality")
+        or norm.startswith("my locality")
+    )
 
 
 def _extract_name(text: str) -> str | None:
     patterns = [
-        r"(?:my name is|i am|this is)\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)",
-        r"(?:mera naam|naam)\s+([A-Za-z]+(?:\s+[A-Za-z]+)?)\s+(?:hai|h\b)",
+        r"(?:my\s+name\s*(?:is|'s)|name\s+is|myself|i\s+am|i'm|this\s+is|call\s+me)\s+([A-Za-z]+(?:\s+[A-Za-z]+){0,3})",
+        r"(?:mera\s+naam|mor\s+naam|naam)\s+([A-Za-z]+(?:\s+[A-Za-z]+){0,3}?)\s+(?:hai|h\b)",
         r"(?:^|[.!?]\s*)main\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)(?=\s*[,]|(?:\s+[A-Z][a-z]+\s+(?:se|zile|jile)))",
     ]
     for pat in patterns:
         m = re.search(pat, text, re.IGNORECASE)
         if m:
-            candidate = m.group(1).strip()
-            if candidate.lower() not in {"hai", "hoon", "hu", "from", "speaking", "ward", "sector"}:
-                return candidate
+            candidate = m.group(1).strip(" .,-!?")
+            if candidate and candidate.lower() not in {"hai", "hoon", "hu", "from", "speaking", "ward", "sector", "is"}:
+                return candidate.title() if candidate.isascii() and candidate.islower() else candidate
     return None
 
 
@@ -760,8 +811,12 @@ _NUMBER_WORDS: dict[str, int] = {
 }
 
 
-def _resolve_relative_dates(text: str, ref_date: datetime | None = None) -> list[str]:
-    """Convert mixed-language relative time phrases (e.g., 'chaar mahine pehle') to calendar dates."""
+def _resolve_relative_dates(
+    text: str,
+    ref_date: datetime | None = None,
+    include_durations: bool = False,
+) -> list[str]:
+    """Convert mixed-language relative event phrases (e.g., 'yesterday', '3 days ago') to calendar dates."""
     now = ref_date or datetime.now()
     lowered = text.lower()
     resolved: list[str] = []
@@ -773,7 +828,16 @@ def _resolve_relative_dates(text: str, ref_date: datetime | None = None) -> list
         resolved.append(now.strftime("%d %B %Y") + " (today)")
 
     num_alts = "|".join(re.escape(k) for k in _NUMBER_WORDS)
-    pattern = rf"\b(\d+|{num_alts})\s*(days?|din|दिन|दिनों|weeks?|hafte|हफ्ते|हफ्तों|months?|mahine|mahino|महीने|महीनों|years?|saal|साल)\s*(?:ago|pehle|pahle|se|back|पहले|से|पूर्व)?\b"
+    suffix_pat = (
+        r"(?:ago|pehle|pahle|se|back|पहले|से|पूर्व)?"
+        if include_durations
+        else r"(?:ago|pehle|pahle|back|पहले|पूर्व)"
+    )
+    pattern = (
+        rf"\b(\d+|{num_alts})\s*"
+        r"(days?|din|दिन|दिनों|weeks?|hafte|हफ्ते|हफ्तों|months?|mahine|mahino|महीने|महीनों|years?|saal|साल)"
+        rf"\s*{suffix_pat}\b"
+    )
     for m in re.finditer(pattern, lowered, re.IGNORECASE):
         raw_num = m.group(1).lower()
         count = int(raw_num) if raw_num.isdigit() else _NUMBER_WORDS.get(raw_num, 0)
@@ -794,6 +858,31 @@ def _resolve_relative_dates(text: str, ref_date: datetime | None = None) -> list
             resolved.append(formatted)
 
     return resolved
+
+
+def _clean_civic_transcript(text: str) -> str:
+    """Normalize common Indian-accent ASR confusions in civic terms & addresses."""
+    cleaned = " ".join((text or "").strip().split())
+    if not cleaned:
+        return ""
+    cleaned = re.sub(
+        r"\b(?:vod|voad|vaad|waad|word)\s*(?:no\.?|number|num|#)?\s*(\d+)\b",
+        r"Ward No. \1",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\bward\s*(?:no\.?|number|num|#)\s*(\d+)\b",
+        r"Ward No. \1",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"(?:वॉड|वाड|वॉर्ड)\s*(?:नंबर|नं\.?|संख्या)?\s*(\d+)",
+        r"वार्ड नंबर \1",
+        cleaned,
+    )
+    return cleaned
 
 
 def _extract_local_fields(text: str) -> dict[str, str]:
@@ -842,68 +931,175 @@ _GEMINI_COOLDOWN_UNTIL: float = 0.0
 _GEMINI_COOLDOWN_SECONDS = 120.0
 
 
+def _extract_json_object(raw: str) -> dict[str, Any]:
+    """Parse JSON from an LLM response, stripping optional <think> blocks or code fences."""
+    cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end > start:
+        parsed = json.loads(cleaned[start : end + 1])
+        if isinstance(parsed, dict):
+            return parsed
+    raise ValueError("No valid JSON object in LLM response")
+
+
+def _call_openai_compat_llm(
+    url: str,
+    model: str,
+    headers: dict[str, str],
+    messages: list[dict[str, str]],
+    engine_name: str,
+    timeout: int = 12,
+    extra_payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Call an OpenAI-compatible Chat Completions endpoint and parse structured JSON."""
+    payload: dict[str, Any] = {
+        "model": model,
+        "temperature": 0.15,
+        "response_format": {"type": "json_object"},
+        "messages": messages,
+    }
+    if extra_payload:
+        payload.update(extra_payload)
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+        raw = str(data["choices"][0]["message"]["content"] or "")
+        parsed = _extract_json_object(raw)
+        parsed["_engine"] = engine_name
+        return parsed
+
+
+def _call_sarvam_llm(prompt: str, sarvam_key: str) -> dict[str, Any] | None:
+    """Call Sarvam AI Chat Completions (sarvam-105b) for Indic language recognition & reasoning."""
+    model = os.getenv("SARVAM_MODEL", "").strip() or "sarvam-105b"
+    extra: dict[str, Any] = {"max_tokens": 2048}
+    if "105b" in model:
+        extra["reasoning_effort"] = "low"
+    return _call_openai_compat_llm(
+        url="https://api.sarvam.ai/v1/chat/completions",
+        model=model,
+        headers={
+            "Content-Type": "application/json",
+            "api-subscription-key": sarvam_key,
+            "User-Agent": "NyayaDoot/0.4",
+        },
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "You are NyayaDoot, an empathetic Indian civic and legal voice assistant. "
+                    "Accurately detect the citizen's language (including Romanized or code-mixed Indian languages), "
+                    "respond warmly in that language, and return ONLY valid JSON matching the requested schema."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ],
+        engine_name="sarvam",
+        timeout=15,
+        extra_payload=extra,
+    )
+
+
 def _call_groq_llm(prompt: str, groq_key: str) -> dict[str, Any] | None:
     """Call Groq's OpenAI-compatible Chat Completions endpoint for structured JSON extraction."""
     model = os.getenv("GROQ_MODEL", "").strip() or "llama-3.3-70b-versatile"
-    url = "https://api.groq.com/openai/v1/chat/completions"
-    body = json.dumps(
-        {
-            "model": model,
-            "temperature": 0.1,
-            "response_format": {"type": "json_object"},
-            "messages": [{"role": "user", "content": prompt}],
-        }
-    ).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=body,
+    return _call_openai_compat_llm(
+        url="https://api.groq.com/openai/v1/chat/completions",
+        model=model,
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {groq_key}",
             "User-Agent": "NyayaDoot/0.4",
         },
+        messages=[{"role": "user", "content": prompt}],
+        engine_name="groq",
+        timeout=10,
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-        raw = data["choices"][0]["message"]["content"]
-        parsed = json.loads(raw)
-        parsed["_engine"] = "groq"
-        return parsed
+
+
+def _get_llm_provider_order(include_cooldown: bool = True) -> list[str]:
+    """Resolve ordered LLM providers honoring LLM_PROVIDER and prioritizing Sarvam when configured."""
+    sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+    preferred = os.getenv("LLM_PROVIDER", "").strip().lower()
+
+    gemini_ready = bool(gemini_key) and (
+        not include_cooldown or time.monotonic() >= _GEMINI_COOLDOWN_UNTIL
+    )
+    available: dict[str, bool] = {
+        "sarvam": bool(sarvam_key),
+        "gemini": gemini_ready,
+        "groq": bool(groq_key),
+        "openai": bool(openai_key),
+    }
+
+    providers: list[str] = []
+    if preferred in available and available[preferred]:
+        providers.append(preferred)
+    for name in ("sarvam", "gemini", "groq", "openai"):
+        if available[name] and name not in providers:
+            providers.append(name)
+    return providers
+
+
+def get_active_providers() -> dict[str, str]:
+    """Return active primary LLM and STT provider names for diagnostics."""
+    llm_order = _get_llm_provider_order(include_cooldown=False)
+    if os.getenv("SARVAM_API_KEY", "").strip():
+        stt = "sarvam"
+    elif os.getenv("GROQ_API_KEY", "").strip():
+        stt = "groq"
+    elif os.getenv("OPENAI_API_KEY", "").strip():
+        stt = "openai"
+    elif os.getenv("GEMINI_API_KEY", "").strip():
+        stt = "gemini"
+    else:
+        stt = "browser"
+    return {
+        "llm": llm_order[0] if llm_order else "local-verified-kb",
+        "stt": stt,
+    }
 
 
 def _call_llm_json(
     prompt: str,
     validator: Any | None = None,
 ) -> dict[str, Any] | None:
-    """Call configured LLM (Gemini -> Groq -> OpenAI) with automatic failover & cooldown."""
+    """Call configured LLM (Sarvam -> Gemini -> Groq -> OpenAI) with automatic failover & cooldown."""
     global _GEMINI_COOLDOWN_UNTIL
+    sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     openai_key = os.getenv("OPENAI_API_KEY", "").strip()
-    prefer_groq = os.getenv("LLM_PROVIDER", "").strip().lower() == "groq"
 
-    if not groq_key and not gemini_key and not openai_key:
+    providers = _get_llm_provider_order(include_cooldown=True)
+    if not providers:
         return None
 
-    now = time.monotonic()
-    gemini_in_cooldown = now < _GEMINI_COOLDOWN_UNTIL
-
-    providers: list[str] = []
-    if prefer_groq and groq_key:
-        providers.append("groq")
-    if gemini_key and not gemini_in_cooldown:
-        providers.append("gemini")
-    if groq_key and "groq" not in providers:
-        providers.append("groq")
-    if openai_key:
-        providers.append("openai")
-
-    gemini_failed = gemini_in_cooldown
+    gemini_failed = bool(gemini_key) and time.monotonic() < _GEMINI_COOLDOWN_UNTIL
 
     for provider in providers:
         try:
             parsed: dict[str, Any] | None = None
-            if provider == "groq":
+            if provider == "sarvam":
+                parsed = _call_sarvam_llm(prompt, sarvam_key)
+            elif provider == "groq":
                 parsed = _call_groq_llm(prompt, groq_key)
             elif provider == "gemini":
                 url = (
@@ -920,31 +1116,20 @@ def _call_llm_json(
                 with urllib.request.urlopen(req, timeout=8) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                     raw = data["candidates"][0]["content"]["parts"][0]["text"]
-                    parsed = json.loads(raw)
+                    parsed = _extract_json_object(raw)
                     parsed["_engine"] = "gemini"
             elif provider == "openai":
-                url = "https://api.openai.com/v1/chat/completions"
-                body = json.dumps(
-                    {
-                        "model": "gpt-4o-mini",
-                        "temperature": 0.1,
-                        "response_format": {"type": "json_object"},
-                        "messages": [{"role": "user", "content": prompt}],
-                    }
-                ).encode("utf-8")
-                req = urllib.request.Request(
-                    url,
-                    data=body,
+                parsed = _call_openai_compat_llm(
+                    url="https://api.openai.com/v1/chat/completions",
+                    model="gpt-4o-mini",
                     headers={
                         "Content-Type": "application/json",
                         "Authorization": f"Bearer {openai_key}",
                     },
+                    messages=[{"role": "user", "content": prompt}],
+                    engine_name="openai",
+                    timeout=8,
                 )
-                with urllib.request.urlopen(req, timeout=8) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    raw = data["choices"][0]["message"]["content"]
-                    parsed = json.loads(raw)
-                    parsed["_engine"] = "openai"
 
             if not parsed or (validator and not validator(parsed)):
                 raise ValueError(f"Invalid payload from {provider}")
@@ -1018,7 +1203,7 @@ def _try_llm_extract(
 
 def _strip_field_filler_local(field_key: str, spoken: str) -> str:
     """Deterministic fallback to strip conversational filler from a single-field spoken answer."""
-    cleaned = " ".join(spoken.strip().split()).strip("।.,!? ")
+    cleaned = _clean_civic_transcript(spoken).strip("।.,!? ")
     if not cleaned:
         return ""
 
@@ -1028,38 +1213,80 @@ def _strip_field_filler_local(field_key: str, spoken: str) -> str:
             return age
         if cleaned.isdigit() and 1 <= int(cleaned) <= 120:
             return cleaned
+        m_num = re.search(r"\b(\d{1,3})\b", cleaned)
+        if m_num and len(cleaned.split()) <= 5:
+            val = int(m_num.group(1))
+            if 1 <= val <= 120:
+                return str(val)
+        return ""
     elif field_key == "complainant_name":
+        trimmed = re.sub(
+            r"^(?:(?:yes|yeah|ok|okay|hello|hi|namaste|ji|sir|madam|well|actually|haan|जी|हाँ|हां|नमस्ते)[,\s]+)+",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        ).strip()
         for pat in (
-            r"^(?:मेरा\s+नाम|मोर\s+नाम|नाम|माझं\s+नाव|माझे\s+नाव|আমার\s+নাম|నా\s+పేరు)\s+(.+?)\s*(?:है|हूँ|हूं|बा|आहे|আছে|అండి|హై)?$",
-            r"^(?:mera\s+naam|mor\s+naam|naam|my\s+name\s+is|i\s+am|this\s+is|i'm)\s+(.+?)(?:\s+(?:hai|hoon|hu|ba))?$",
+            r"^(?:मेरा\s+नाम|मोर\s+नाम|नाम\s+है|नाम|माई\s+नेम\s+(?:इज़|इज)|माझं\s+नाव|माझे\s+नाव|আমার\s+নাম|నా\s+పేరు|என்\s+பெயர்|ನನ್ನ\s+ಹೆಸರು|എന്റെ\s+പേര്|મારું\s+નામ|ਮੇਰਾ\s+ਨਾਮ)\s+(.+?)\s*(?:है|हूँ|हूं|बा|आहे|আছে|అండి|హై|जी)?$",
+            r"^(?:mera\s+naam|mor\s+naam|naam|my\s+name\s*(?:is|'s)|name\s+is|myself|i\s+am|this\s+is|i'm|it\s+is|it's|call\s+me)\s+(.+?)(?:\s+(?:hai|hoon|hu|ba|ji|sir|madam))?$",
         ):
-            m = re.match(pat, cleaned, re.IGNORECASE)
+            m = re.match(pat, trimmed, re.IGNORECASE)
             if m and m.group(1).strip():
-                return m.group(1).strip("।.,!? ")
+                val = m.group(1).strip("।.,!? ")
+                return val.title() if val.isascii() and val.islower() else val
+        extracted_nm = _extract_name(trimmed)
+        if extracted_nm:
+            return extracted_nm
+        if len(trimmed.split()) > 6 or any(
+            w in trimmed.lower()
+            for w in ("paani", "pani", "water", "complaint", "problem", "lodge", "pension", "bijli", "ration", "nahi", "नहीं", "पानी", "शिकायत")
+        ):
+            return ""
+        return trimmed.title() if trimmed.isascii() and trimmed.islower() else trimmed
     elif field_key == "location":
+        trimmed = re.sub(
+            r"^(?:(?:yes|yeah|ok|okay|ji|sir|madam|haan|जी|हाँ|हां)[,\s]+)+",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        ).strip()
         for pat in (
-            r"^(?:मैं|हम|मेरा\s+जिला|जिला|स्थान|पता)\s+(.+?)\s*(?:से\s+बोल\s+रहा\s+हूँ|से\s+बोल\s+रही\s+हूँ|से|में|है)?$",
-            r"^(?:i\s+am\s+from|from|at|in|district|ward)\s+(.+)$",
+            r"^(?:मैं|हम|मेरा\s+(?:जिला|वार्ड|पता|इलाका)|जिला|स्थान|पता)\s*(?:है|:)?\s*(.+?)\s*(?:से\s+बोल\s+रहा\s+हूँ|से\s+बोल\s+रही\s+हूँ|से|में|है)?$",
+            r"^(?:my\s+(?:ward\s+(?:name\s+)?is|area\s+is|location\s+is|address\s+is|district\s+is)|ward\s+name\s+is|i\s+(?:live|stay|am\s+living)\s+(?:in|at)|i\s+am\s+from|i'm\s+from|from|at|in|near)\s+(.+)$",
             r"^(.+?)\s+(?:se|mein|me|से|में)$",
         ):
-            m = re.match(pat, cleaned, re.IGNORECASE)
+            m = re.match(pat, trimmed, re.IGNORECASE)
             if m and m.group(1).strip():
-                return m.group(1).strip("।.,!? ")
+                candidate = _clean_civic_transcript(m.group(1).strip("।.,!? "))
+                return "" if _is_vague_location(candidate) else candidate
+        if _is_vague_location(trimmed) or len(trimmed.split()) > 10:
+            return ""
+        return trimmed
     elif field_key == "duration":
+        dur = _extract_duration(cleaned)
+        if dur:
+            return dur
         for pat in (
             r"^(?:यह\s+समस्या|ये\s+दिक्कत|पिछले|since|for|from|pichle)\s+(.+?)\s*(?:से\s+चल\s+रही\s+है|से\s+बंद\s+है|से\s+लंबित\s+है|से\s+है|से|ago)?$",
         ):
             m = re.match(pat, cleaned, re.IGNORECASE)
             if m and m.group(1).strip():
                 return m.group(1).strip("।.,!? ")
+        if len(cleaned.split()) > 7:
+            return ""
     elif field_key == "amount":
         amt = _extract_amount(cleaned)
         if amt:
             return amt
+        digits_only = re.sub(r"[,\s]", "", cleaned)
+        if digits_only.isdigit():
+            return f"₹{cleaned}"
+        return ""
     elif field_key == "utr_number":
         utr = _extract_utr(cleaned)
         if utr:
             return utr
+        return cleaned if re.fullmatch(r"[A-Za-z0-9-]{6,26}", cleaned) else ""
     elif field_key == "bank_name":
         bank = _extract_bank_name(cleaned)
         if bank:
@@ -1092,8 +1319,13 @@ def extract_single_field(
     )
     llm_res = _call_llm_json(prompt, validator=lambda p: isinstance(p.get("value"), str) and bool(p["value"].strip()))
     if llm_res:
+        val = llm_res["value"].strip()
+        if field_key in {"complainant_name", "age", "location", "duration", "amount", "utr_number"}:
+            cleaned_val = _strip_field_filler_local(field_key, val)
+            if cleaned_val:
+                val = cleaned_val
         return {
-            "value": llm_res["value"].strip(),
+            "value": val,
             "engine": llm_res.get("_engine", "llm"),
         }
 
@@ -1201,7 +1433,8 @@ def _build_formal_narrative(
     category = dept.get("category", "")
 
     clauses: list[str] = []
-    age_phrase = f", aged {age} years" if age else ""
+    age_clean = str(age).strip() if age else ""
+    age_phrase = f", aged {age_clean} years" if age_clean.isdigit() else ""
     loc_phrase = f", residing at / reporting from {loc}" if loc else ""
     clauses.append(
         f"I, {name}{age_phrase}{loc_phrase}, hereby submit this formal grievance before {dept.get('addressee_title') or dept.get('name')}."
@@ -1419,6 +1652,43 @@ def _infer_text_language(text: str) -> str:
     if any(re.search(rf"\b{w}\b", lowered) for w in ("mera", "meri", "mere", "humara", "hamara", "nahi", "paisa", "paise", "thana", "kotedar", "bijli", "paani", "vidhwa", "bol raha", "bol rahi", "kar do", "band hai")):
         return "hi-IN"
     return "en-IN"
+
+
+def _detect_language_with_sarvam(text: str) -> str | None:
+    """Identify text language using Sarvam AI /text-lid when SARVAM_API_KEY is configured."""
+    sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
+    snippet = " ".join((text or "").strip().split())
+    if not sarvam_key or len(snippet) < 3:
+        return None
+    try:
+        req = urllib.request.Request(
+            "https://api.sarvam.ai/text-lid",
+            data=json.dumps({"input": snippet[:1000]}).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "api-subscription-key": sarvam_key,
+            },
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return _normalize_lang(data.get("language_code"))
+    except (urllib.error.URLError, TimeoutError, KeyError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def _resolve_text_language(text: str, language_hint: str = "auto") -> str:
+    """Resolve text language using Sarvam /text-lid (when available) plus deterministic Indic rules."""
+    if language_hint and language_hint != "auto":
+        return _normalize_lang(language_hint) or "en-IN"
+    local_lang = _infer_text_language(text)
+    sarvam_lang = _detect_language_with_sarvam(text)
+    if not sarvam_lang:
+        return local_lang
+    if sarvam_lang == "hi-IN" and local_lang == "bho-IN":
+        return "bho-IN"
+    if sarvam_lang == "en-IN" and local_lang != "en-IN":
+        return local_lang
+    return sarvam_lang
 
 
 def _build_english_summary(
@@ -1729,8 +1999,9 @@ def _merge_facts(
     explicit_values: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], list[str]]:
     """Extract local facts, merge optional LLM facts, and apply citizen-confirmed overrides."""
+    cleaned_narrative = _clean_civic_transcript(cleaned_narrative)
     merged = _extract_local_fields(cleaned_narrative)
-    relative_dates = _resolve_relative_dates(cleaned_narrative)
+    relative_dates = _resolve_relative_dates(cleaned_narrative, include_durations=False)
     if relative_dates and not merged.get("incident_date"):
         merged["incident_date"] = relative_dates[0]
 
@@ -1739,8 +2010,19 @@ def _merge_facts(
             cleaned_v = str(v).strip() if v is not None else ""
             if not cleaned_v or cleaned_v.lower() in {"null", "none", "n/a", "unknown"}:
                 continue
-            if k == "location" and _is_vague_location(cleaned_v):
-                continue
+            if k == "complainant_name":
+                cleaned_v = _strip_field_filler_local("complainant_name", cleaned_v)
+                if not cleaned_v:
+                    continue
+            if k == "location":
+                cleaned_v = _strip_field_filler_local("location", cleaned_v)
+                if not cleaned_v or _is_vague_location(cleaned_v):
+                    continue
+            if k == "age":
+                parsed_age = _strip_field_filler_local("age", cleaned_v)
+                if not parsed_age:
+                    continue
+                cleaned_v = parsed_age
             merged.setdefault(k, cleaned_v)
 
     if merged.get("location") and _is_vague_location(merged["location"]):
@@ -1930,7 +2212,7 @@ def analyze_grievance(
 ) -> dict[str, Any]:
     """Convert raw spoken narrative into a verified, department-specific structured grievance."""
     cleaned = " ".join(text.strip().split())
-    resolved_lang = _infer_text_language(cleaned) if language == "auto" else (_normalize_lang(language) or "en-IN")
+    resolved_lang = _resolve_text_language(cleaned, language)
     lang_cfg = LANGUAGE_PROMPTS.get(resolved_lang, LANGUAGE_PROMPTS["en-IN"])
 
     explicit_overrides: dict[str, str] = {}
@@ -2064,19 +2346,35 @@ def analyze_grievance(
     }
 
 
+def _needle_matches(needle: str, blob: str) -> bool:
+    """Match ASCII needles on word boundaries so 'language'/'leakage' never match 'age'."""
+    if needle.isascii():
+        return bool(re.search(rf"\b{re.escape(needle)}\b", blob))
+    return needle in blob
+
+
 def _detect_last_asked_field(
     history: list[dict[str, Any]],
     candidate_questions: list[dict[str, Any]],
 ) -> str | None:
-    """Infer which field the previous agent turn asked for, using question text or next missing field."""
+    """Infer which field the previous agent turn asked for, ignoring welcome greetings."""
     for turn in reversed(history):
         if str(turn.get("role", "")).lower() not in {"agent", "assistant"}:
             continue
         q_blob = f"{turn.get('text_local', '')} {turn.get('text_en', '')}".lower()
+        if any(
+            w in q_blob
+            for w in (
+                "tell me what problem you're facing",
+                "आपको क्या समस्या है",
+                "अपनी किसी भी भाषा में बोलकर बताइए",
+            )
+        ):
+            return None
         checks: list[tuple[str, tuple[str, ...]]] = [
-            ("complainant_name", ("full name", "पूरा नाम", "పేరు", "পুরো নাম", "पूर्ण नाव", "முழுப் பெயர்")),
-            ("age", ("age", "years", "उम्र", "उमर", "వయస్సు", "বয়স", "वय", "வயது", "ವಯಸ್ಸು")),
-            ("location", ("district", "ward", "address", "जिला", "जिल्हा", "జిల్లా", "জেলা", "प्रभाग", "வार्ड")),
+            ("complainant_name", ("full name", "your name", "पूरा नाम", "आपका नाम", "పేరు", "পুরো নাম", "पूर्ण नाव", "முழுப் பெயர்")),
+            ("age", ("age", "how old", "उम्र", "उमर", "आयु", "వయస్సు", "বয়স", "वय", "வயது", "ವಯಸ್ಸು")),
+            ("location", ("district", "ward", "address", "locality", "जिला", "जिल्हा", "జిల్లా", "জেলা", "प्रभाग", "வार्ड")),
             ("consumer_no", ("consumer", "ca number", "बिजली बिल", "కరెంట్")),
             ("utr_number", ("utr", "transaction reference")),
             ("first_complaint_date", ("first complain", "पहली शिकायत", "మొదటి ఫిర్యాదు", "30-day", "30 दिन")),
@@ -2095,13 +2393,13 @@ def _detect_last_asked_field(
             ("pmjay_id", ("ayushman", "pm-jay", "आयुष्मान")),
             ("certificate_type", ("certificate", "प्रमाण पत्र", "సర్టిఫికేట్")),
             ("application_no", ("application", "acknowledgement", "पावती", "अर्ज")),
-            ("company_name", ("seller", "company", "कंपनी", "कंपनी")),
+            ("company_name", ("seller", "company", "कंपनी")),
             ("target_authority", ("public authority", "pio", "कार्यालय")),
-            ("duration", ("how many days or months", "दिनों या महीनों", "ఎన్ని రోజులు")),
+            ("duration", ("how many days or months", "दिनों या महीनों", "ఎన్ని రోజులు", "since when")),
             ("incident_date", ("on what date", "किस तारीख", "ఏ తేదీన")),
         ]
         for field_key, needles in checks:
-            if any(n in q_blob for n in needles):
+            if any(_needle_matches(n, q_blob) for n in needles):
                 return field_key
         break
     return candidate_questions[0]["field"] if candidate_questions else None
@@ -2210,8 +2508,18 @@ def _build_agent_llm_prompt(
         f"User-selected department_id: {selected_department_id or 'None'}\n"
         f"force_draft requested: {force_draft}\n"
         f"{user_turn_block}\n\n"
-        "Respond empathetically and thoroughly: acknowledge the issue, name the likely authority/SLA, extract any new facts "
-        "(complainant_name, age, location, duration, amount, and department fields), and ask ONLY ONE context-aware next question at a time.\n"
+        "Respond empathetically and smartly in the citizen's language: acknowledge their specific issue, "
+        "name the likely authority and SLA, extract any new facts (complainant_name, age, location, duration, amount, and department fields), "
+        "and ask ONLY ONE context-aware next question at a time (in warm, everyday spoken style of detected_language for reply_local, "
+        "while keeping formal_subject and formal_narrative in crisp formal English).\n"
+        "Strict extraction rules:\n"
+        "- Only include a key in extracted_fields if the citizen EXPLICITLY stated it in this turn; NEVER copy a grievance sentence into age, name, or amount.\n"
+        "- Strip ALL conversational filler/intros from extracted_fields: e.g. from 'My name is Mukesh', 'I am Mukesh', or 'Mera naam Mukesh hai' extract ONLY 'Mukesh' (never 'My name is Mukesh').\n"
+        "- age MUST be a plain integer string like '35' (omit age if not explicitly stated).\n"
+        "- Do NOT populate incident_date from a pending duration like '3 days' (put '3 days' in duration only, unless an actual transaction/incident date was stated).\n"
+        "- Fix obvious speech-to-text phonetic errors in Indian civic terms/addresses (e.g. 'VOD No. 14' / 'word no 14' -> 'Ward No. 14', 'kample locha' -> 'complaint lodge').\n"
+        "- For extracted_fields['location'], preserve BOTH ward number AND specific ward/colony/area/city name in clean capitalized English (e.g. 'Ward No. 14, Kukatpally', 'Banjara Hills Ward', 'Kankarbagh, Patna'); if a ward number was already in known_facts and the citizen now adds the ward/area name, merge them.\n"
+        "- Format extracted_fields['complainant_name'] and extracted_fields['location'] in clean, properly capitalized English/Roman script (e.g. 'Mukesh Kumar', 'Ward No. 14, Kukatpally').\n"
         "If core/mandatory facts are all collected OR force_draft=true (when grievance topic is known), set ready_to_draft=true.\n"
         "Return ONLY valid JSON with these keys:\n"
         f"- detected_language (string in {supported_list})\n"
@@ -2281,7 +2589,7 @@ def _run_gemini_multimodal_turn(
         with urllib.request.urlopen(req, timeout=18) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             raw = (data["candidates"][0]["content"]["parts"][0].get("text") or "").strip()
-            parsed = json.loads(raw)
+            parsed = _extract_json_object(raw)
             if not isinstance(parsed, dict) or not (parsed.get("reply_local") or parsed.get("reply_en")):
                 raise ValueError("Invalid Gemini multimodal turn response")
             parsed["_engine"] = "gemini-multimodal"
@@ -2333,13 +2641,17 @@ def run_agent_turn(
         for k, v in (known_facts or {}).items()
         if v is not None and str(v).strip()
     }
-    raw_text = " ".join((text or "").strip().split())
+    raw_text = _clean_civic_transcript(text or "")
     lang_hint = language if language == "auto" else (_normalize_lang(language) or "auto")
 
     # Preserve previously detected language when a user sends a short answer (e.g., "54" or a name)
     prior_lang = None
     if lang_hint == "auto":
         for prev in reversed(hist):
+            explicit_prev = _normalize_lang(prev.get("lang_code") or prev.get("detected_language"))
+            if explicit_prev and explicit_prev != "en-IN":
+                prior_lang = explicit_prev
+                break
             if prev.get("role") == "user" and prev.get("text_local"):
                 inferred_prev = _infer_text_language(str(prev["text_local"]))
                 if inferred_prev != "en-IN":
@@ -2375,7 +2687,17 @@ def run_agent_turn(
                 "analysis_engine": "audio-too-short",
             }
 
-        if not wispr_flow_mode and os.getenv("GEMINI_API_KEY", "").strip():
+        preferred_llm = os.getenv("LLM_PROVIDER", "").strip().lower()
+        sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
+        use_gemini_multimodal = (
+            not wispr_flow_mode
+            and bool(os.getenv("GEMINI_API_KEY", "").strip())
+            and (
+                preferred_llm == "gemini"
+                or (not sarvam_key and preferred_llm not in {"sarvam", "groq", "openai"})
+            )
+        )
+        if use_gemini_multimodal:
             llm_turn = _run_gemini_multimodal_turn(
                 audio_bytes=audio_bytes,
                 content_type=content_type,
@@ -2397,7 +2719,7 @@ def run_agent_turn(
                 language=lang_hint,
             )
             if stt.get("ok") and stt.get("transcript"):
-                raw_text = " ".join(str(stt["transcript"]).strip().split())
+                raw_text = _clean_civic_transcript(str(stt["transcript"]))
                 stt_engine = str(stt.get("engine") or "stt")
                 if lang_hint == "auto" and stt.get("detected_language"):
                     lang_hint = _normalize_lang(stt["detected_language"]) or "auto"
@@ -2438,7 +2760,7 @@ def run_agent_turn(
     elif lang_hint != "auto":
         resolved_lang = _normalize_lang(lang_hint) or "en-IN"
     elif raw_text:
-        inferred_now = _infer_text_language(raw_text)
+        inferred_now = _resolve_text_language(raw_text, "auto")
         if inferred_now != "en-IN":
             resolved_lang = inferred_now
         elif prior_lang and len(raw_text.split()) <= 6:
@@ -2446,15 +2768,20 @@ def run_agent_turn(
         elif prior_lang and not re.search(r"[a-zA-Z]{4,}", raw_text):
             resolved_lang = prior_lang
         else:
-            resolved_lang = _infer_text_language(combined_narrative or raw_text)
+            resolved_lang = _resolve_text_language(combined_narrative or raw_text, "auto")
     else:
         resolved_lang = prior_lang or "en-IN"
 
     # Run text-based LLM agent turn if not already run via multimodal audio
     if llm_turn is None and (raw_text or force_draft):
+        prompt_lang_hint = (
+            "auto"
+            if (language == "auto" and not prior_lang and resolved_lang == "en-IN")
+            else resolved_lang
+        )
         llm_turn = _try_llm_agent_turn(
             user_text=raw_text or combined_narrative,
-            language_hint="auto" if language == "auto" and not prior_lang else resolved_lang,
+            language_hint=prompt_lang_hint,
             history=hist,
             known_facts=prior_facts,
             selected_department_id=selected_department_id,
@@ -2462,7 +2789,7 @@ def run_agent_turn(
         )
         if llm_turn and language == "auto":
             det_from_llm = _normalize_lang(llm_turn.get("detected_language"))
-            if det_from_llm:
+            if det_from_llm and not (prior_lang and len(raw_text.split()) <= 6 and det_from_llm == "en-IN"):
                 resolved_lang = det_from_llm
 
     ranked = rank_departments(combined_narrative or raw_text, top_k=3) if len(combined_narrative or raw_text) >= 10 else []
@@ -2513,7 +2840,7 @@ def run_agent_turn(
     turn_extracted: dict[str, str] = {}
     if raw_text:
         turn_extracted.update(_extract_local_fields(raw_text))
-        rel_dates = _resolve_relative_dates(raw_text)
+        rel_dates = _resolve_relative_dates(raw_text, include_durations=False)
         if rel_dates and not turn_extracted.get("incident_date"):
             turn_extracted["incident_date"] = rel_dates[0]
 
@@ -2521,11 +2848,22 @@ def run_agent_turn(
         for k, v in llm_turn["extracted_fields"].items():
             clean_v = str(v).strip() if v is not None else ""
             if clean_v and clean_v.lower() not in {"null", "none", "n/a", "unknown"}:
-                if k == "location" and _is_vague_location(clean_v):
-                    continue
+                if k == "complainant_name":
+                    clean_v = _strip_field_filler_local("complainant_name", clean_v)
+                    if not clean_v:
+                        continue
+                if k == "location":
+                    clean_v = _strip_field_filler_local("location", clean_v)
+                    if not clean_v or _is_vague_location(clean_v):
+                        continue
+                if k == "age":
+                    parsed_age = _strip_field_filler_local("age", clean_v)
+                    if not parsed_age:
+                        continue
+                    clean_v = parsed_age
                 turn_extracted[k] = clean_v
 
-    # If continuing multi-turn chat and answering previous question in zero-key/local mode, capture clean value
+    # If continuing multi-turn chat and answering previous question in zero-key/local mode (or short direct reply), capture clean value
     pending_before = _build_clarifying_questions(
         dept=dept,
         merged_facts=prior_facts,
@@ -2535,7 +2873,15 @@ def run_agent_turn(
     )
     if raw_text and hist and not force_draft:
         last_asked = _detect_last_asked_field(hist, pending_before)
-        if last_asked and not turn_extracted.get(last_asked) and not prior_facts.get(last_asked):
+        should_slot_fill = (llm_turn is None) or (
+            last_asked in {"age", "complainant_name", "location"} and len(raw_text.split()) <= 6
+        )
+        if (
+            should_slot_fill
+            and last_asked
+            and not turn_extracted.get(last_asked)
+            and not prior_facts.get(last_asked)
+        ):
             cleaned_slot = _strip_field_filler_local(last_asked, raw_text)
             if cleaned_slot and not (last_asked == "location" and _is_vague_location(cleaned_slot)):
                 turn_extracted[last_asked] = cleaned_slot
@@ -2619,6 +2965,7 @@ def run_agent_turn(
         "candidate_departments": candidates,
         "ready_to_draft": ready_to_draft,
         "analysis_engine": analysis_engine,
+        "stt_engine": stt_engine,
         "clarifying_questions": remaining_questions,
     }
 
@@ -2715,37 +3062,84 @@ def transcribe_audio_bytes(
     had_provider_error = False
 
     if sarvam_key:
-        try:
-            fields: dict[str, str] = {"model": "saarika:v2.5"}
-            if is_auto:
-                fields["language_code"] = "unknown"
-            else:
-                fields["language_code"] = _sarvam_lang_code(language)
-            body, ctype = _encode_multipart(
-                fields,
-                "file",
-                filename,
-                content_type,
-                audio_bytes,
-            )
-            req = urllib.request.Request(
-                "https://api.sarvam.ai/speech-to-text",
-                data=body,
-                headers={"Content-Type": ctype, "api-subscription-key": sarvam_key},
-            )
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                txt = (data.get("transcript") or "").strip()
-                det = _normalize_lang(data.get("language_code"))
-                if txt:
-                    return {
-                        "ok": True,
-                        "transcript": txt,
-                        "detected_language": det or _infer_text_language(txt),
-                        "engine": "sarvam",
-                    }
-        except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError, json.JSONDecodeError):
-            had_provider_error = True
+        primary_stt_model = os.getenv("SARVAM_STT_MODEL", "").strip() or "saaras:v4"
+        stt_mode = os.getenv("SARVAM_STT_MODE", "").strip() or "codemix"
+        candidate_models = [primary_stt_model]
+        if primary_stt_model == "saaras:v4":
+            candidate_models.append("saaras:v3")
+        for idx, stt_model in enumerate(candidate_models):
+            try:
+                fields: dict[str, str] = {"model": stt_model}
+                if stt_model.startswith("saaras"):
+                    fields["mode"] = stt_mode
+                if stt_model == "saaras:v4":
+                    fields["keyterms"] = json.dumps(
+                        [
+                            "Ward",
+                            "Ward No",
+                            "Ward Number",
+                            "Colony",
+                            "Nagar",
+                            "Mohalla",
+                            "Sector",
+                            "District",
+                            "Panchayat",
+                            "Locality",
+                            "Complaint",
+                            "Lodge",
+                            "Water supply",
+                            "Pipeline",
+                            "Pension",
+                            "Aadhaar",
+                            "Ration Card",
+                            "Electricity",
+                            "MGNREGA",
+                            "UTR",
+                            "FIR",
+                            "Ayushman",
+                            "PM-JAY",
+                            "e-District",
+                        ]
+                    )
+                fields["language_code"] = "unknown" if is_auto else _sarvam_lang_code(language)
+                body, ctype = _encode_multipart(
+                    fields,
+                    "file",
+                    filename,
+                    content_type,
+                    audio_bytes,
+                )
+                req = urllib.request.Request(
+                    "https://api.sarvam.ai/speech-to-text",
+                    data=body,
+                    headers={"Content-Type": ctype, "api-subscription-key": sarvam_key},
+                )
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    txt = _clean_civic_transcript(data.get("transcript") or "")
+                    det = _normalize_lang(data.get("language_code"))
+                    if txt:
+                        inferred_txt = _infer_text_language(txt)
+                        resolved_det = (
+                            "bho-IN"
+                            if (det == "hi-IN" and inferred_txt == "bho-IN")
+                            else (det or inferred_txt)
+                        )
+                        return {
+                            "ok": True,
+                            "transcript": txt,
+                            "detected_language": resolved_det,
+                            "language_probability": data.get("language_probability"),
+                            "engine": "sarvam",
+                        }
+                break
+            except urllib.error.HTTPError:
+                had_provider_error = True
+                if idx + 1 < len(candidate_models):
+                    continue
+            except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError, json.JSONDecodeError):
+                had_provider_error = True
+                break
 
     if groq_key:
         try:
@@ -2862,7 +3256,7 @@ def transcribe_audio_bytes(
             with urllib.request.urlopen(req, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 raw = (data["candidates"][0]["content"]["parts"][0].get("text") or "").strip()
-                parsed = json.loads(raw)
+                parsed = _extract_json_object(raw)
                 txt = (parsed.get("transcript") or "").strip()
                 det = _normalize_lang(parsed.get("detected_language"))
                 if txt:
@@ -2908,25 +3302,44 @@ def synthesize_speech_bytes(text: str, language: str = "hi-IN") -> tuple[bytes, 
     try:
         if sarvam_key:
             sarvam_lang = _sarvam_lang_code(target_lang)
-            payload = {
-                "inputs": [cleaned[:500]],
-                "target_language_code": sarvam_lang,
-                "speaker": "meera",
-                "model": "bulbul:v1",
-            }
-            req = urllib.request.Request(
-                "https://api.sarvam.ai/text-to-speech",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={
-                    "Content-Type": "application/json",
-                    "api-subscription-key": sarvam_key,
-                },
-            )
-            with urllib.request.urlopen(req, timeout=12) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                audios = data.get("audios") or []
-                if audios:
-                    return base64.b64decode(audios[0]), "audio/wav"
+            primary_tts_model = os.getenv("SARVAM_TTS_MODEL", "").strip() or "bulbul:v4-flash"
+            custom_speaker = os.getenv("SARVAM_TTS_SPEAKER", "").strip()
+            tts_attempts: list[tuple[str, str]] = [
+                (
+                    primary_tts_model,
+                    custom_speaker
+                    or ("shubh_enhi_ads" if "v4" in primary_tts_model else "shubh"),
+                )
+            ]
+            if primary_tts_model != "bulbul:v3":
+                tts_attempts.append(("bulbul:v3", "shubh"))
+
+            for idx, (tts_model, speaker_name) in enumerate(tts_attempts):
+                try:
+                    payload = {
+                        "inputs": [cleaned[:2500]],
+                        "target_language_code": sarvam_lang,
+                        "speaker": speaker_name,
+                        "model": tts_model,
+                    }
+                    req = urllib.request.Request(
+                        "https://api.sarvam.ai/text-to-speech",
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={
+                            "Content-Type": "application/json",
+                            "api-subscription-key": sarvam_key,
+                        },
+                    )
+                    with urllib.request.urlopen(req, timeout=12) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                        audios = data.get("audios") or []
+                        if audios:
+                            return base64.b64decode(audios[0]), "audio/wav"
+                    break
+                except urllib.error.HTTPError:
+                    if idx + 1 < len(tts_attempts):
+                        continue
+                    break
 
         if openai_key:
             payload = {

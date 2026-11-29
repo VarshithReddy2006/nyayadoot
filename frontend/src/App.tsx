@@ -79,6 +79,7 @@ interface ChatTurn {
   savedChips?: Array<{ label: string; value: string }>;
   nextQuestion?: string;
   nextQuestionEn?: string;
+  isWelcome?: boolean;
 }
 
 interface AnalysisResult {
@@ -389,6 +390,9 @@ export default function App() {
   const welcomeCancelledRef = useRef<boolean>(false);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const speechSeqRef = useRef<number>(0);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const consecutiveRetriesRef = useRef<number>(0);
   const ttsServerAvailableRef = useRef<boolean | null>(null);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const streamIntervalRef = useRef<number | null>(null);
@@ -485,7 +489,11 @@ export default function App() {
 
   const appendFeedTurn = (turn: Omit<ChatTurn, "id">) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setConversationFeed((prev) => [...prev, { ...turn, id }]);
+    setConversationFeed((prev) => {
+      const next = [...prev, { ...turn, id }];
+      conversationFeedRef.current = next;
+      return next;
+    });
 
     if (turn.role === "agent") {
       if (streamIntervalRef.current) {
@@ -533,6 +541,11 @@ export default function App() {
   };
 
   const stopAllAudio = () => {
+    speechSeqRef.current += 1;
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
     if (welcomeTimerRef.current) {
       window.clearTimeout(welcomeTimerRef.current);
       welcomeTimerRef.current = null;
@@ -639,6 +652,7 @@ export default function App() {
       return;
     }
     stopAllAudio();
+    const mySeq = speechSeqRef.current;
 
     if (isMutedRef.current) {
       onDone?.();
@@ -654,17 +668,24 @@ export default function App() {
       return;
     }
 
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+
     void (async () => {
+      let audioPlayedOrFinished = false;
       try {
         const res = await fetch("/api/tts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: cleanText, language: effectiveLang }),
+          signal: controller.signal,
         });
+        if (speechSeqRef.current !== mySeq) return;
         const contentType = res.headers.get("content-type") || "";
         if (res.ok && contentType.startsWith("audio/")) {
           ttsServerAvailableRef.current = true;
           const audioBlob = await res.blob();
+          if (speechSeqRef.current !== mySeq) return;
           const audioUrl = URL.createObjectURL(audioBlob);
           const audio = new Audio(audioUrl);
           audioPlayerRef.current = audio;
@@ -672,9 +693,12 @@ export default function App() {
           const finishAudio = () => {
             if (finished) return;
             finished = true;
+            audioPlayedOrFinished = true;
             URL.revokeObjectURL(audioUrl);
             if (audioPlayerRef.current === audio) audioPlayerRef.current = null;
-            onDone?.();
+            if (speechSeqRef.current === mySeq) {
+              onDone?.();
+            }
           };
           audio.onended = finishAudio;
           audio.onerror = finishAudio;
@@ -682,9 +706,17 @@ export default function App() {
           return;
         }
         ttsServerAvailableRef.current = false;
-      } catch {
-        ttsServerAvailableRef.current = false;
+      } catch (err: unknown) {
+        if (speechSeqRef.current !== mySeq || (err instanceof DOMException && err.name === "AbortError")) {
+          return;
+        }
+        if (audioPlayedOrFinished) return;
+      } finally {
+        if (ttsAbortRef.current === controller) {
+          ttsAbortRef.current = null;
+        }
       }
+      if (speechSeqRef.current !== mySeq || audioPlayedOrFinished) return;
       speakWithBrowserSynthesis(cleanText, effectiveLang, onDone, spokenFallbackText);
     })();
   };
@@ -1098,11 +1130,14 @@ export default function App() {
 
     const beforeFacts = { ...knownFactsRef.current };
     const hadDeptBefore = Boolean(activeDeptRef.current);
-    const historyPayload = conversationFeedRef.current.map((t) => ({
-      role: t.role,
-      text_local: t.textLocal,
-      text_en: t.textEn,
-    }));
+    const historyPayload = conversationFeedRef.current
+      .filter((t) => !t.isWelcome)
+      .map((t) => ({
+        role: t.role,
+        text_local: t.textLocal,
+        text_en: t.textEn,
+        lang_code: t.langCode,
+      }));
 
     // 1. Try unified autonomous endpoint POST /api/agent/turn first
     if (agentTurnSupportedRef.current !== false) {
@@ -1252,6 +1287,11 @@ export default function App() {
           }
 
           if (turnData.reply_local || turnData.reply_en) {
+            if (turnData.needs_retry) {
+              consecutiveRetriesRef.current += 1;
+            } else {
+              consecutiveRetriesRef.current = 0;
+            }
             const replyLocal = turnData.reply_local || turnData.reply_en || "";
             const replyEn =
               turnData.reply_en && turnData.reply_en !== replyLocal
@@ -1273,10 +1313,14 @@ export default function App() {
                 : replyLocal,
               resolvedLang,
               () => {
-                if (turnData.needs_disambiguation) {
+                if (turnData.needs_disambiguation || consecutiveRetriesRef.current >= 2) {
                   setOrbState("idle");
                 } else {
-                  void startListeningTurn();
+                  window.setTimeout(() => {
+                    if (screenRef.current === "chat") {
+                      void startListeningTurn();
+                    }
+                  }, 220);
                 }
               },
               replyEn
@@ -1434,7 +1478,13 @@ export default function App() {
     const activeSessionId = sessionId ?? ++captureSessionIdRef.current;
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       if (captureSessionIdRef.current !== activeSessionId) {
         stream.getTracks().forEach((track) => track.stop());
         return false;
@@ -1701,23 +1751,20 @@ export default function App() {
       textLocal: WELCOME_HI,
       textEn: WELCOME_EN,
       langCode: "hi-IN",
+      isWelcome: true,
     });
 
     setOrbState("speaking");
     speakText(
-      WELCOME_EN,
-      "en-IN",
+      WELCOME_HI,
+      "hi-IN",
       () => {
         if (welcomeCancelledRef.current) return;
-        speakText(
-          WELCOME_HI,
-          "hi-IN",
-          () => {
-            if (welcomeCancelledRef.current) return;
+        window.setTimeout(() => {
+          if (!welcomeCancelledRef.current && screenRef.current === "chat") {
             void startListeningTurn();
-          },
-          WELCOME_EN
-        );
+          }
+        }, 220);
       },
       WELCOME_EN
     );
@@ -1987,6 +2034,8 @@ export default function App() {
     setScreen("chat");
     setOrbState("idle");
     setHasWelcomed(false);
+    consecutiveRetriesRef.current = 0;
+    conversationFeedRef.current = [];
     setDetectedLang(null);
     setDetectedLangLabel(null);
     detectedLangRef.current = null;
