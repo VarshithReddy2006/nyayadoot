@@ -3,50 +3,759 @@
     "id": "dept_social_welfare",
     "category": "pension_welfare",
     "name": "Department of Social Welfare / State Pension Directorate",
+    "short_title": "Pension & Welfare Scheme",
+    "description": "Widow, old-age, disability pension delays, e-KYC, or DBT installment issues",
     "portal": "State e-District Portal / CPGRAMS (Ministry of Rural Development - NSAP)",
     "portal_url": "https://pgportal.gov.in/",
-    "keywords": ["pension", "widow", "vidhwa", "old age", "bridha", "viklang", "disability", "ration", "aadhaar", "ekyc", "dbt", "installment", "allowance"],
     "sla_days": 30,
-    "escalation_authority": "District Social Welfare Officer / Sub-Divisional Magistrate (SDM)"
+    "escalation_authority": "District Social Welfare Officer / Sub-Divisional Magistrate (SDM)",
+    "addressee_title": "The District Social Welfare Officer / State Pension Directorate",
+    "pdf_template": "pension_welfare",
+    "portal_description_limit": 2000,
+    "weighted_keywords": {
+      "pension": 4,
+      "widow": 4,
+      "vidhwa": 4,
+      "old age": 4,
+      "bridha": 4,
+      "viklang": 4,
+      "disability": 3,
+      "nsap": 4,
+      "ekyc": 3,
+      "dbt": 3,
+      "installment": 2,
+      "allowance": 2,
+      "aadhaar": 1,
+      "पेंशन": 4,
+      "विधवा": 4,
+      "वृद्धा": 4,
+      "विकलांग": 4
+    },
+    "required_fields": [
+      {
+        "key": "complainant_name",
+        "label": "Beneficiary / Complainant Name",
+        "placeholder": "e.g. Kamla Devi",
+        "priority": 1
+      },
+      {
+        "key": "location",
+        "label": "Ward / Gram Panchayat / District",
+        "placeholder": "e.g. Ward 14, Patna",
+        "priority": 2
+      },
+      {
+        "key": "duration",
+        "label": "Pending Since (Duration)",
+        "placeholder": "e.g. 5 months",
+        "priority": 3
+      },
+      {
+        "key": "pension_id",
+        "label": "Pension / Beneficiary ID (if available)",
+        "placeholder": "e.g. NSAP/BR/102938",
+        "priority": 4,
+        "optional_for_prompt": true
+      }
+    ],
+    "attachments": [
+      "Copy of Aadhaar Card & Bank Passbook (showing last credited installment)",
+      "Pension Sanction Order / Beneficiary ID slip",
+      "e-KYC acknowledgement receipt (if completed)"
+    ]
   },
   {
     "id": "dept_municipal_water",
     "category": "civic_water_sanitation",
     "name": "Municipal Corporation / Jal Board / Gram Panchayat Water Supply",
+    "short_title": "Water Supply & Sanitation",
+    "description": "Leaking pipes, contaminated drinking water, blocked drains, or garbage collection",
     "portal": "State Municipal Grievance Portal / Swachhata / CPGRAMS",
     "portal_url": "https://pgportal.gov.in/",
-    "keywords": ["water", "paani", "jal", "pipe", "leak", "drain", "sewer", "nala", "garbage", "kachra", "sanitation", "tap", "supply", "contaminated", "ward"],
     "sla_days": 15,
-    "escalation_authority": "Municipal Commissioner / Executive Engineer (PHED)"
+    "escalation_authority": "Municipal Commissioner / Executive Engineer (PHED)",
+    "addressee_title": "The Municipal Commissioner / Executive Engineer (Water Supply & Sanitation)",
+    "pdf_template": "municipal_water",
+    "portal_description_limit": 2000,
+    "weighted_keywords": {
+      "water": 3,
+      "paani": 4,
+      "pani": 4,
+      "jal": 4,
+      "pipe": 4,
+      "pipeline": 4,
+      "leak": 3,
+      "drain": 4,
+      "sewer": 4,
+      "nala": 4,
+      "garbage": 4,
+      "kachra": 4,
+      "sanitation": 4,
+      "tap": 3,
+      "contaminated": 4,
+      "drinking water": 4,
+      "ward": 1,
+      "पानी": 4,
+      "जल": 4,
+      "नाली": 4,
+      "कचरा": 4
+    },
+    "required_fields": [
+      {
+        "key": "complainant_name",
+        "label": "Resident / Complainant Name",
+        "placeholder": "e.g. Ramesh Kumar",
+        "priority": 1
+      },
+      {
+        "key": "location",
+        "label": "Exact Street / Ward / Locality",
+        "placeholder": "e.g. Ward 8, Secunderabad",
+        "priority": 2
+      },
+      {
+        "key": "duration",
+        "label": "Issue Pending Since",
+        "placeholder": "e.g. 3 weeks",
+        "priority": 3
+      }
+    ],
+    "attachments": [
+      "Geo-tagged photos or short video of leakage / sewage / garbage spot",
+      "Previous municipal complaint number (if any)"
+    ]
   },
   {
     "id": "dept_electricity",
     "category": "civic_electricity",
     "name": "State Electricity Distribution Company (DISCOM) / Energy Department",
+    "short_title": "Electricity & Billing (DISCOM)",
+    "description": "Power outage, burnt transformer, wrong electricity bill, or meter fault",
     "portal": "State DISCOM Consumer Grievance Redressal Forum (CGRF) / CPGRAMS",
     "portal_url": "https://pgportal.gov.in/",
-    "keywords": ["electricity", "bijli", "transformer", "meter", "bill", "power cut", "voltage", "pole", "wire", "outage", "discom"],
     "sla_days": 15,
-    "escalation_authority": "Consumer Grievance Redressal Forum (CGRF) / Electricity Ombudsman"
+    "escalation_authority": "Consumer Grievance Redressal Forum (CGRF) / Electricity Ombudsman",
+    "addressee_title": "The Consumer Grievance Redressal Forum (CGRF) / Sub-Divisional Officer (DISCOM)",
+    "pdf_template": "electricity_cgrf",
+    "portal_description_limit": 2000,
+    "weighted_keywords": {
+      "electricity": 4,
+      "bijli": 4,
+      "transformer": 4,
+      "meter": 4,
+      "electric bill": 4,
+      "power cut": 4,
+      "voltage": 4,
+      "pole": 3,
+      "wire": 3,
+      "outage": 4,
+      "discom": 4,
+      "bill": 2,
+      "बिजली": 4,
+      "मीटर": 4,
+      "ट्रांसफार्मर": 4
+    },
+    "required_fields": [
+      {
+        "key": "complainant_name",
+        "label": "Consumer / Complainant Name",
+        "placeholder": "e.g. Suresh Yadav",
+        "priority": 1
+      },
+      {
+        "key": "location",
+        "label": "Feeder / Ward / Address",
+        "placeholder": "e.g. Sector 4, Bokaro",
+        "priority": 2
+      },
+      {
+        "key": "consumer_no",
+        "label": "Electricity Consumer / CA Number",
+        "placeholder": "e.g. CA-104928371",
+        "priority": 3
+      },
+      {
+        "key": "duration",
+        "label": "Outage / Billing Issue Duration",
+        "placeholder": "e.g. 10 days",
+        "priority": 4
+      }
+    ],
+    "attachments": [
+      "Copy of latest Electricity Bill showing Consumer / CA Number",
+      "Photo of meter reading or damaged transformer/pole",
+      "DISCOM helpline / local complaint docket number (if lodged)"
+    ]
   },
   {
     "id": "dept_consumer",
     "category": "consumer_dispute",
     "name": "National Consumer Helpline (NCH) / District Consumer Disputes Redressal Commission",
+    "short_title": "Consumer Dispute (Refund / Product)",
+    "description": "Defective product, undelivered order, warranty refusal, or service deficiency",
     "portal": "INGRAM (National Consumer Helpline) / E-Daakhil",
     "portal_url": "https://consumerhelpline.gov.in/",
-    "keywords": ["refund", "fraud", "defective", "product", "order", "company", "bank", "emi", "warranty", "overcharge", "hospital", "insurance", "delivery", "scam"],
     "sla_days": 30,
-    "escalation_authority": "District Consumer Disputes Redressal Commission (E-Daakhil)"
+    "escalation_authority": "District Consumer Disputes Redressal Commission (E-Daakhil)",
+    "addressee_title": "The Hon'ble President & Members, District Consumer Disputes Redressal Commission",
+    "pdf_template": "consumer_edaakhil",
+    "portal_description_limit": 2000,
+    "weighted_keywords": {
+      "refund": 3,
+      "defective": 4,
+      "product": 4,
+      "order": 3,
+      "warranty": 4,
+      "delivery": 3,
+      "ecommerce": 4,
+      "amazon": 4,
+      "flipkart": 4,
+      "company": 2,
+      "overcharge": 2,
+      "insurance": 3,
+      "service": 2,
+      "सामान": 3,
+      "रिफंड": 3,
+      "वारंटी": 4
+    },
+    "required_fields": [
+      {
+        "key": "complainant_name",
+        "label": "Complainant Name",
+        "placeholder": "e.g. Anita Sharma",
+        "priority": 1
+      },
+      {
+        "key": "company_name",
+        "label": "Seller / Company / Brand Name",
+        "placeholder": "e.g. ABC Electronics Pvt Ltd",
+        "priority": 2
+      },
+      {
+        "key": "incident_date",
+        "label": "Purchase / Incident Date",
+        "placeholder": "e.g. 12 October 2026",
+        "priority": 3
+      },
+      {
+        "key": "location",
+        "label": "District / City",
+        "placeholder": "e.g. Jaipur, Rajasthan",
+        "priority": 4
+      }
+    ],
+    "attachments": [
+      "Tax Invoice / Purchase Bill / Order Confirmation receipt",
+      "Payment proof (UPI / Card / Netbanking receipt)",
+      "Screenshots of chats or emails requesting refund/replacement"
+    ]
   },
   {
     "id": "dept_rti_general",
     "category": "rti_transparency",
     "name": "Public Information Officer (PIO) — Concerned Public Authority",
+    "short_title": "RTI Application (Form-A)",
+    "description": "Seek official records, file status, inspection, or action-taken report under RTI Act",
     "portal": "RTI Online Portal (Central / State RTI)",
     "portal_url": "https://rtionline.gov.in/",
-    "keywords": ["rti", "information", "status", "file", "record", "copy", "inspection", "delay", "pending", "application", "transparency", "action taken"],
     "sla_days": 30,
-    "escalation_authority": "First Appellate Authority (FAA) under RTI Act, 2005"
+    "escalation_authority": "First Appellate Authority (FAA) under RTI Act, 2005",
+    "addressee_title": "The Central / State Public Information Officer (PIO)",
+    "pdf_template": "rti_form_a",
+    "portal_description_limit": 3000,
+    "weighted_keywords": {
+      "rti": 5,
+      "right to information": 5,
+      "public information officer": 5,
+      "pio": 4,
+      "action taken": 3,
+      "official record": 4,
+      "certified copy": 4,
+      "inspection": 3,
+      "file status": 3,
+      "transparency": 3,
+      "सूचना का अधिकार": 5,
+      "आरटीआई": 5
+    },
+    "required_fields": [
+      {
+        "key": "complainant_name",
+        "label": "Applicant Name",
+        "placeholder": "e.g. Manoj Tiwari",
+        "priority": 1
+      },
+      {
+        "key": "location",
+        "label": "Postal Address / District",
+        "placeholder": "e.g. Civil Lines, Prayagraj",
+        "priority": 2
+      },
+      {
+        "key": "target_authority",
+        "label": "Public Authority / Office Name",
+        "placeholder": "e.g. Office of District Magistrate, Prayagraj",
+        "priority": 3
+      }
+    ],
+    "attachments": [
+      "IPO / Online RTI Fee Receipt of ₹10 (exempt for BPL cardholders)",
+      "BPL Certificate copy (if claiming RTI fee exemption)",
+      "Reference copy of earlier representation (if seeking action-taken status)"
+    ]
+  },
+  {
+    "id": "dept_rbi_banking",
+    "category": "banking_upi_rbi",
+    "name": "Reserve Bank of India — Integrated Ombudsman (CMS)",
+    "short_title": "Banking, UPI Failure & Loan/EMI Dispute",
+    "description": "Failed UPI reversal, wrong EMI deduction, frozen account, or bank charges dispute",
+    "portal": "RBI Complaint Management System (CMS)",
+    "portal_url": "https://cms.rbi.org.in/",
+    "sla_days": 30,
+    "escalation_authority": "The RBI Ombudsman (Centralised Receipt and Processing Centre)",
+    "addressee_title": "The RBI Ombudsman, Reserve Bank of India (Integrated Ombudsman Scheme, 2021)",
+    "pdf_template": "rbi_ombudsman",
+    "portal_description_limit": 2000,
+    "urgent_banner": {
+      "level": "info",
+      "title": "RBI 30-Day Bank Escalation Rule",
+      "message": "RBI Ombudsman accepts complaints if your bank/NBFC did not resolve or rejected your written complaint within 30 days. Keep your bank complaint reference ready."
+    },
+    "weighted_keywords": {
+      "bank": 4,
+      "upi": 3,
+      "utr": 5,
+      "emi": 5,
+      "loan": 4,
+      "nbfc": 5,
+      "rbi": 5,
+      "ombudsman": 5,
+      "atm": 4,
+      "deducted": 3,
+      "failed transaction": 5,
+      "charge": 3,
+      "penalty": 3,
+      "account freeze": 5,
+      "credit card": 4,
+      "बैंक": 4,
+      "यूपीआई": 3,
+      "लोन": 4,
+      "ईएमआई": 5
+    },
+    "required_fields": [
+      {
+        "key": "bank_name",
+        "label": "Bank / NBFC / Payment App Name",
+        "placeholder": "e.g. State Bank of India (SBI)",
+        "priority": 1
+      },
+      {
+        "key": "utr_number",
+        "label": "UTR / Transaction Reference No.",
+        "placeholder": "e.g. 429817263544",
+        "priority": 2
+      },
+      {
+        "key": "incident_date",
+        "label": "Transaction Date",
+        "placeholder": "e.g. 15 October 2026",
+        "priority": 3
+      },
+      {
+        "key": "first_complaint_date",
+        "label": "Date of First Written Complaint to Bank",
+        "placeholder": "e.g. 16 October 2026 (for 30-day rule)",
+        "priority": 4
+      }
+    ],
+    "attachments": [
+      "Bank / UPI statement highlighting disputed debit & UTR number",
+      "Copy of written complaint submitted to Bank Branch / Nodal Officer",
+      "Bank's rejection reply or proof that 30 days elapsed without resolution"
+    ]
+  },
+  {
+    "id": "dept_cyber_crime",
+    "category": "cyber_scam_1930",
+    "name": "National Cyber Crime Reporting Portal / State Cyber Crime Cell",
+    "short_title": "Online Scam / UPI Fraud / Phishing",
+    "description": "UPI scam, fake KYC/OTP fraud, phishing link, sextortion, or unauthorized transfer",
+    "portal": "National Cyber Crime Portal (NCRP) & Helpline 1930",
+    "portal_url": "https://cybercrime.gov.in/",
+    "sla_days": 7,
+    "escalation_authority": "Superintendent of Police (Cyber Crime Cell) / Helpline 1930 Nodal Officer",
+    "addressee_title": "The Station House Officer (SHO) / Nodal Officer, Cyber Crime Police Station",
+    "pdf_template": "cyber_1930",
+    "portal_description_limit": 1500,
+    "urgent_banner": {
+      "level": "critical",
+      "title": "CALL 1930 IMMEDIATELY — GOLDEN HOUR ACTION",
+      "message": "Call National Cyber Helpline 1930 right now before anything else so banks can freeze the fraudster's account in real time.",
+      "helpline": "1930"
+    },
+    "weighted_keywords": {
+      "scam": 5,
+      "fraud": 4,
+      "phishing": 5,
+      "hacked": 5,
+      "otp": 5,
+      "cyber": 5,
+      "1930": 5,
+      "fake link": 5,
+      "apk": 5,
+      "impersonation": 5,
+      "cheated": 4,
+      "stolen": 4,
+      "kyc": 3,
+      "thagi": 5,
+      "dhokha": 4,
+      "upi": 3,
+      "deducted": 2,
+      "upi fraud": 5,
+      "ठगी": 5,
+      "धोखा": 4,
+      "स्कैम": 5,
+      "ओटीपी": 5
+    },
+    "required_fields": [
+      {
+        "key": "fraud_type",
+        "label": "Type of Cyber Fraud",
+        "placeholder": "e.g. Fake KYC OTP / UPI QR Scam / Phishing Link",
+        "priority": 1
+      },
+      {
+        "key": "incident_datetime",
+        "label": "Incident Date & Exact Time",
+        "placeholder": "e.g. 28 Nov 2026 at 2:15 PM",
+        "priority": 2
+      },
+      {
+        "key": "suspect_details",
+        "label": "Suspect Phone / UPI ID / Account No.",
+        "placeholder": "e.g. +91-98XXXXXX10 / scammer@upi",
+        "priority": 3
+      },
+      {
+        "key": "utr_number",
+        "label": "Transaction ID / UTR Number",
+        "placeholder": "e.g. UTR 531209871234",
+        "priority": 4
+      }
+    ],
+    "attachments": [
+      "Screenshots of fraudulent UPI/Bank SMS alerts and Transaction IDs",
+      "Screenshot of scammer's phone number, WhatsApp chat, or phishing URL",
+      "1930 Cyber Helpline Acknowledgement Number (if already called)"
+    ]
+  },
+  {
+    "id": "dept_pds_ration",
+    "category": "pds_ration_nfsa",
+    "name": "Department of Food & Civil Supplies (NFSA / State PDS)",
+    "short_title": "Ration Card & PDS Dealer Dispute",
+    "description": "Ration denied, underweight grain, dealer overcharging, or e-POS biometric failure",
+    "portal": "NFSA / State Public Distribution System (PDS) Portal",
+    "portal_url": "https://nfsa.gov.in/",
+    "sla_days": 15,
+    "escalation_authority": "District Grievance Redressal Officer (DGRO) / State Food Commission",
+    "addressee_title": "The District Grievance Redressal Officer (DGRO) / District Supply Officer",
+    "pdf_template": "nfsa_pds",
+    "portal_description_limit": 2000,
+    "weighted_keywords": {
+      "ration": 5,
+      "pds": 5,
+      "dealer": 4,
+      "kotedar": 5,
+      "nfsa": 5,
+      "aay": 4,
+      "phh": 4,
+      "wheat": 3,
+      "rice": 3,
+      "anaj": 4,
+      "epos": 4,
+      "fair price shop": 5,
+      "राशन": 5,
+      "कोटेदार": 5,
+      "डीलर": 4,
+      "अनाज": 4
+    },
+    "required_fields": [
+      {
+        "key": "ration_card_no",
+        "label": "Ration Card No. & Type (AAY/PHH)",
+        "placeholder": "e.g. 102938475612 (PHH)",
+        "priority": 1
+      },
+      {
+        "key": "dealer_name",
+        "label": "FPS Dealer Name / Shop Code / Ward",
+        "placeholder": "e.g. Ramesh FPS Shop #42, Ward 5",
+        "priority": 2
+      },
+      {
+        "key": "location",
+        "label": "Block / Tehsil / District",
+        "placeholder": "e.g. Gaya, Bihar",
+        "priority": 3
+      }
+    ],
+    "attachments": [
+      "Copy of Ration Card (AAY / PHH / Antyodaya)",
+      "e-POS machine receipt or video/witness note of quota denial/under-weighment"
+    ]
+  },
+  {
+    "id": "dept_mgnrega_labour",
+    "category": "mgnrega_labour_wages",
+    "name": "MGNREGA Cell / Ministry of Labour & Employment (SAMADHAN)",
+    "short_title": "MGNREGA & Unpaid Wages",
+    "description": "Unpaid MGNREGA wages past 15 days, job card withheld, or contractor wage theft",
+    "portal": "MGNREGA Grievance / SAMADHAN Labour Portal",
+    "portal_url": "https://samadhan.labour.gov.in/",
+    "sla_days": 15,
+    "escalation_authority": "Programme Officer (MGNREGA) / Assistant Labour Commissioner",
+    "addressee_title": "The Programme Officer (MGNREGA) / Labour Commissioner",
+    "pdf_template": "mgnrega_labour",
+    "portal_description_limit": 2000,
+    "weighted_keywords": {
+      "mgnrega": 5,
+      "manrega": 5,
+      "nrega": 5,
+      "job card": 5,
+      "majdoori": 5,
+      "mazdoor": 4,
+      "wages": 5,
+      "unpaid": 4,
+      "salary": 3,
+      "contractor": 4,
+      "labour": 4,
+      "worksite": 4,
+      "muster roll": 5,
+      "मनरेगा": 5,
+      "मजदूरी": 5,
+      "जॉब कार्ड": 5,
+      "ठेकेदार": 4
+    },
+    "required_fields": [
+      {
+        "key": "job_card_no",
+        "label": "MGNREGA Job Card No. / Worksite",
+        "placeholder": "e.g. UP-04-012-003-004/18 (Pond Worksite)",
+        "priority": 1
+      },
+      {
+        "key": "days_worked",
+        "label": "Total Days Worked & Period",
+        "placeholder": "e.g. 21 days (1–21 Oct 2026)",
+        "priority": 2
+      },
+      {
+        "key": "employer_name",
+        "label": "Panchayat / Employer / Contractor Name",
+        "placeholder": "e.g. Gram Panchayat Rampur / Contractor Mohan",
+        "priority": 3
+      }
+    ],
+    "attachments": [
+      "Copy of MGNREGA Job Card or Employment / Muster Roll record",
+      "Bank Passbook showing non-receipt of wage DBT",
+      "Attendance / Work demand receipt (if available)"
+    ]
+  },
+  {
+    "id": "dept_police_fir",
+    "category": "police_fir_refusal",
+    "name": "Office of Superintendent of Police (SP) / State Police Citizen Portal",
+    "short_title": "Police Refusal to Register FIR",
+    "description": "Thana/Police refused to register FIR or take cognizable complaint u/s 173(4) BNSS",
+    "portal": "State Police Citizen Portal / SP Office (u/s 173(4) BNSS)",
+    "portal_url": "https://digitalpolice.gov.in/",
+    "sla_days": 7,
+    "escalation_authority": "Superintendent of Police (SP) / Judicial Magistrate (u/s 175(3) BNSS)",
+    "addressee_title": "The Superintendent of Police (SP) / Deputy Commissioner of Police (DCP)",
+    "pdf_template": "police_bnss_173",
+    "portal_description_limit": 2000,
+    "urgent_banner": {
+      "level": "warning",
+      "title": "Send via Registered Post + Online Portal",
+      "message": "Under Section 173(4) BNSS, 2023, send this signed application to the Superintendent of Police by Registered/Speed Post and retain the postal receipt."
+    },
+    "weighted_keywords": {
+      "fir": 5,
+      "police": 5,
+      "thana": 5,
+      "sho": 5,
+      "station": 3,
+      "refused": 4,
+      "daroga": 5,
+      "173": 5,
+      "bnss": 5,
+      "complaint not taken": 5,
+      "थाना": 5,
+      "पुलिस": 5,
+      "एफआईआर": 5,
+      "रिपोर्ट नहीं लिखी": 5
+    },
+    "required_fields": [
+      {
+        "key": "police_station",
+        "label": "Police Station (Thana) That Refused FIR",
+        "placeholder": "e.g. Kotwali Police Station, Lucknow",
+        "priority": 1
+      },
+      {
+        "key": "refusal_date",
+        "label": "Date of Refusal at Police Station",
+        "placeholder": "e.g. 24 November 2026",
+        "priority": 2
+      },
+      {
+        "key": "incident_date",
+        "label": "Date & Place of Original Incident",
+        "placeholder": "e.g. 22 November 2026 at Main Market",
+        "priority": 3
+      },
+      {
+        "key": "accused_details",
+        "label": "Accused Name / Description (if known)",
+        "placeholder": "e.g. Unknown / Suresh Singh s/o ...",
+        "priority": 4,
+        "optional_for_prompt": true
+      }
+    ],
+    "attachments": [
+      "Copy of original written complaint submitted to the SHO / Police Station",
+      "Speed Post / Registered Post receipt (mandatory proof u/s 173(4) BNSS)",
+      "Medical / Injury / Photo / Witness evidence related to the incident"
+    ]
+  },
+  {
+    "id": "dept_health_pmjay",
+    "category": "health_pmjay_hospital",
+    "name": "National Health Authority (PM-JAY CGRMS) / Chief Medical Officer",
+    "short_title": "Hospital Overcharging / Ayushman Denial",
+    "description": "Hospital denied cashless Ayushman Bharat (PM-JAY) treatment or illegally overcharged",
+    "portal": "PM-JAY Central Grievance Redressal Management System (CGRMS)",
+    "portal_url": "https://cgrms.pmjay.gov.in/",
+    "sla_days": 15,
+    "escalation_authority": "State Health Agency (SHA) / Chief Medical Officer (CMO) / Consumer Commission",
+    "addressee_title": "The State Health Agency (PM-JAY CGRMS) / Chief Medical Officer (CMO)",
+    "pdf_template": "pmjay_cgrms",
+    "portal_description_limit": 2000,
+    "urgent_banner": {
+      "level": "warning",
+      "title": "Ayushman Bharat Helpline: 14555",
+      "message": "Empanelled hospitals cannot demand extra cash for covered PM-JAY packages. You can also call 14555 immediately while at the hospital.",
+      "helpline": "14555"
+    },
+    "weighted_keywords": {
+      "ayushman": 5,
+      "pmjay": 5,
+      "pm-jay": 5,
+      "hospital": 5,
+      "doctor": 4,
+      "treatment": 4,
+      "cashless": 5,
+      "overcharged": 4,
+      "medical bill": 4,
+      "surgery": 4,
+      "14555": 5,
+      "आयुष्मान": 5,
+      "अस्पताल": 5,
+      "इलाज": 4
+    },
+    "required_fields": [
+      {
+        "key": "hospital_name",
+        "label": "Hospital Name & City",
+        "placeholder": "e.g. City Care Hospital, Ranchi",
+        "priority": 1
+      },
+      {
+        "key": "pmjay_id",
+        "label": "Ayushman Bharat / PM-JAY Card ID",
+        "placeholder": "e.g. PMJAY-JH-9928172",
+        "priority": 2
+      },
+      {
+        "key": "location",
+        "label": "District / State",
+        "placeholder": "e.g. Ranchi, Jharkhand",
+        "priority": 3
+      }
+    ],
+    "attachments": [
+      "Copy of Ayushman Bharat (PM-JAY) Golden Card",
+      "Hospital admission slip, discharge summary, and itemized cash receipts demanded",
+      "Prescription or diagnostic reports"
+    ]
+  },
+  {
+    "id": "dept_edistrict_rtps",
+    "category": "edistrict_rtps_delay",
+    "name": "State e-District / Right to Public Services (RTPS) Authority",
+    "short_title": "Certificate / Land Mutation Delay (RTPS)",
+    "description": "Caste, income, domicile certificate, or land mutation/dakhil-kharij delayed past SLA",
+    "portal": "State RTPS / e-District Portal / CPGRAMS",
+    "portal_url": "https://pgportal.gov.in/",
+    "sla_days": 15,
+    "escalation_authority": "Sub-Divisional Magistrate (SDM) / Appellate Authority under RTPS Act",
+    "addressee_title": "The Sub-Divisional Magistrate (SDM) / First Appellate Authority (RTPS)",
+    "pdf_template": "rtps_appeal",
+    "portal_description_limit": 2000,
+    "weighted_keywords": {
+      "certificate": 5,
+      "caste": 5,
+      "income": 4,
+      "domicile": 5,
+      "residence": 4,
+      "mutation": 5,
+      "dakhil kharij": 5,
+      "e-district": 5,
+      "edistrict": 5,
+      "rtps": 5,
+      "tehsildar": 5,
+      "acknowledgement": 4,
+      "jati": 5,
+      "aay": 3,
+      "niwas": 5,
+      "जाति": 5,
+      "आय": 4,
+      "निवास": 5,
+      "प्रमाण पत्र": 5,
+      "दाखिल खारिज": 5
+    },
+    "required_fields": [
+      {
+        "key": "certificate_type",
+        "label": "Certificate / Service Type",
+        "placeholder": "e.g. Caste Certificate / Income / Land Mutation",
+        "priority": 1
+      },
+      {
+        "key": "application_no",
+        "label": "Application / Acknowledgement No.",
+        "placeholder": "e.g. BRCCO/2026/1928374",
+        "priority": 2
+      },
+      {
+        "key": "duration",
+        "label": "Days / Months Pending",
+        "placeholder": "e.g. 45 days",
+        "priority": 3
+      },
+      {
+        "key": "location",
+        "label": "Tehsil / Block / District",
+        "placeholder": "e.g. Danapur Block, Patna",
+        "priority": 4
+      }
+    ],
+    "attachments": [
+      "Copy of e-District / RTPS Application Acknowledgement Receipt",
+      "Identity & Residence Proof submitted with original application",
+      "Status screenshot from State e-District portal showing pending stage"
+    ]
   }
 ]
