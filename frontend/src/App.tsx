@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import {
+  appendNarrativeTurn,
+  type ComplaintLifecycle,
+  resolveSelectedDepartmentId,
+  type ScreenMode,
+  shouldStartNewComplaintOnAudioTurn,
+  shouldStartNewComplaintOnTextTurn,
+} from "./sessionState.ts";
 
-type ScreenMode = "chat" | "form" | "actions";
 type OrbState = "idle" | "speaking" | "listening" | "thinking";
 type TurnLangView = "both" | "local" | "en";
 
@@ -82,6 +89,53 @@ interface ChatTurn {
   isWelcome?: boolean;
 }
 
+interface ClassificationInfo {
+  taxonomy_version?: string;
+  domain_id?: string;
+  domain_name?: string;
+  category_id?: string;
+  category_name?: string;
+  issue_type_id?: string | null;
+  issue_type_name?: string | null;
+  sub_issue?: string | null;
+  classification_confidence?: number;
+  needs_clarification?: boolean;
+}
+
+interface JurisdictionInfo {
+  raw_location?: string | null;
+  state?: string | null;
+  district?: string | null;
+  municipality?: string | null;
+  ward?: string | null;
+  settlement_type?: string;
+  conflicts?: string[];
+  jurisdiction_confidence?: number;
+}
+
+interface AuthorityCandidate {
+  authority_id: string;
+  official_name: string;
+  official_portal?: string | null;
+  official_portal_url?: string | null;
+  verification_status?: string;
+  score?: number;
+  eligible?: boolean;
+  selection_reasons?: string[];
+}
+
+interface AuthorityResolutionInfo {
+  selected_authority_id?: string;
+  resolution_status?: string;
+  verification_status?: string;
+  verification_label?: string;
+  authority_confidence?: number;
+  needs_jurisdiction_clarification?: boolean;
+  clarification_questions?: string[];
+  explanation?: string;
+  candidate_authorities?: AuthorityCandidate[];
+}
+
 interface AnalysisResult {
   needs_retry: boolean;
   retry_reason?: string;
@@ -95,6 +149,9 @@ interface AnalysisResult {
   disambiguate_prompt: string;
   disambiguate_prompt_en?: string;
   candidate_departments: CandidateDepartment[];
+  classification?: ClassificationInfo;
+  jurisdiction?: JurisdictionInfo;
+  authority_resolution?: AuthorityResolutionInfo;
   department: DepartmentInfo;
   verified_statutes: Array<{
     id: string;
@@ -116,6 +173,10 @@ interface AnalysisResult {
   spoken_summary_en?: string;
   formal_complaint: {
     template: string;
+    complaint_title?: string;
+    complaint_domain?: string | null;
+    complaint_category?: string | null;
+    complaint_issue_type?: string | null;
     addressee: string;
     department_name: string;
     subject: string;
@@ -130,10 +191,20 @@ interface AnalysisResult {
       verified_source: string;
     }>;
     attachments: string[];
+    portal_url?: string | null;
+    submission_instructions?: string[];
+    draft_disclaimer?: string;
   };
   portal_kit: {
     target_portal: string;
-    portal_url: string;
+    portal_url: string | null;
+    portal_verification_status?: string;
+    verification_label?: string;
+    submission_instructions?: string[];
+    draft_disclaimer?: string;
+    authority_confidence?: number;
+    resolution_status?: string;
+    candidate_authorities?: AuthorityCandidate[];
     sla_days: number;
     escalation_authority: string;
     urgent_banner?: UrgentBanner;
@@ -161,6 +232,9 @@ interface AgentTurnResponse {
   reply_en?: string;
   next_question_local?: string;
   next_question_en?: string;
+  classification?: ClassificationInfo;
+  jurisdiction?: JurisdictionInfo;
+  authority_resolution?: AuthorityResolutionInfo;
   department?: DepartmentInfo;
   known_facts?: Record<string, string>;
   ready_to_draft?: boolean;
@@ -286,6 +360,8 @@ const FIELD_CHIP_LABELS: Record<string, string> = {
   company_name: "Company",
   target_authority: "Authority",
   pension_id: "Pension ID",
+  opposite_party: "Opposite Party",
+  reference_no: "Ref / Case No.",
 };
 
 const HELPLINE_BY_CATEGORY: Record<string, { number: string; label: string }> = {
@@ -301,6 +377,7 @@ const HELPLINE_BY_CATEGORY: Record<string, { number: string; label: string }> = 
   pension_welfare: { number: "1800-11-4000", label: "CPGRAMS / Public Grievance Helpline" },
   edistrict_rtps_delay: { number: "1800-11-4000", label: "CPGRAMS / State RTPS Helpline" },
   rti_transparency: { number: "1800-11-4000", label: "CPGRAMS / RTI Guidance Helpline" },
+  general_legal_grievance: { number: "15100", label: "NALSA Free Legal Aid Helpline" },
 };
 
 const BASE_FORM_FIELDS: RequiredFieldDef[] = [
@@ -364,6 +441,7 @@ export default function App() {
   // Refs for async audio / VAD / callbacks
   const knownFactsRef = useRef<Record<string, string>>({});
   const activeDeptRef = useRef<DepartmentInfo | null>(null);
+  const userLockedDeptRef = useRef<boolean>(false);
   const narrativeRef = useRef<string>("");
   const activeQuestionRef = useRef<ClarifyingQuestion | null>(null);
   const skippedFieldsRef = useRef<string[]>([]);
@@ -373,6 +451,10 @@ export default function App() {
   const isMutedRef = useRef<boolean>(false);
   const prevSavedCountRef = useRef<number>(0);
   const screenRef = useRef<ScreenMode>("chat");
+  const complaintSessionIdRef = useRef<number>(1);
+  const complaintLifecycleRef = useRef<ComplaintLifecycle>("idle");
+  const returnedFromFormRef = useRef<boolean>(false);
+  const awaitingAnswerRef = useRef<boolean>(false);
   const captureSessionIdRef = useRef<number>(0);
 
   const recognitionRef = useRef<any>(null);
@@ -900,6 +982,7 @@ export default function App() {
     skipUserEcho?: boolean;
     openScreenAfter?: ScreenMode;
   }) => {
+    const turnSessionId = complaintSessionIdRef.current;
     const trimmed = opts.userText.trim();
     const langHint = opts.overrideLang || detectedLangRef.current || "auto";
 
@@ -907,8 +990,12 @@ export default function App() {
     const hadDeptBefore = Boolean(activeDeptRef.current);
     let updatedFacts = { ...beforeFacts };
     const currentQ = activeQuestionRef.current;
-    const chosenDept =
-      opts.deptOverride !== undefined ? opts.deptOverride : activeDeptRef.current;
+    const chosenDeptId = resolveSelectedDepartmentId({
+      deptOverrideId: opts.deptOverride !== undefined ? opts.deptOverride?.id || null : undefined,
+      activeDeptId: activeDeptRef.current?.id || null,
+      userLockedDepartment: userLockedDeptRef.current,
+    });
+    const prevNarrative = narrativeRef.current;
 
     if (!opts.skipUserEcho && trimmed) {
       appendFeedTurn({
@@ -928,19 +1015,24 @@ export default function App() {
         trimmed,
         langHint === "auto" ? undefined : langHint
       );
+      if (turnSessionId !== complaintSessionIdRef.current) return;
       updatedFacts = { ...updatedFacts, [currentQ.field]: cleanVal || trimmed };
       knownFactsRef.current = updatedFacts;
       setKnownFacts(updatedFacts);
       setActiveQuestion(null);
-    } else if (trimmed && !narrativeRef.current) {
-      narrativeRef.current = trimmed;
+      activeQuestionRef.current = null;
+      awaitingAnswerRef.current = false;
+    }
+
+    if (!opts.skipUserEcho && trimmed) {
+      narrativeRef.current = appendNarrativeTurn(narrativeRef.current, trimmed);
     }
 
     const analyzeText = narrativeRef.current || trimmed;
     if (!analyzeText) {
       setOrbState("idle");
       if (opts.openScreenAfter === "form") {
-        setScreen("form");
+        navigateToScreen("form");
       } else {
         setStatusNote("Tell us your problem by voice or type via + first.");
       }
@@ -953,12 +1045,13 @@ export default function App() {
       body: JSON.stringify({
         text: analyzeText,
         language: langHint,
-        selected_department_id: chosenDept?.id || null,
+        selected_department_id: chosenDeptId,
         field_values: updatedFacts,
         skipClarify: Boolean(opts.forceDraftNow),
         wispr_flow_mode: wisprFlowMode,
       }),
     });
+    if (turnSessionId !== complaintSessionIdRef.current) return;
 
     if (!res.ok) {
       setStatusNote("Could not analyze right now. Please try again.");
@@ -967,8 +1060,9 @@ export default function App() {
     }
 
     const data: AnalysisResult = await res.json();
+    if (turnSessionId !== complaintSessionIdRef.current) return;
     if (data.needs_retry) {
-      narrativeRef.current = "";
+      narrativeRef.current = prevNarrative;
       const retryMsg = data.retry_reason || "Please describe your problem in 1–2 clear sentences.";
       appendFeedTurn({
         role: "agent",
@@ -1016,12 +1110,16 @@ export default function App() {
     );
 
     if (opts.openScreenAfter) {
+      complaintLifecycleRef.current = "drafted";
+      awaitingAnswerRef.current = false;
       setOrbState("idle");
-      setScreen(opts.openScreenAfter);
+      navigateToScreen(opts.openScreenAfter);
       return;
     }
 
-    if (data.needs_disambiguation && !chosenDept) {
+    if (data.needs_disambiguation && !chosenDeptId) {
+      complaintLifecycleRef.current = "gathering";
+      awaitingAnswerRef.current = false;
       setPendingDisambiguation(data.candidate_departments);
       const enDisambig =
         data.disambiguate_prompt_en ||
@@ -1050,6 +1148,8 @@ export default function App() {
     const queue = buildQuestionsQueue(data, mergedFacts);
     if (!opts.forceDraftNow && queue.length > 0) {
       const nextQ = queue[0];
+      complaintLifecycleRef.current = "gathering";
+      awaitingAnswerRef.current = true;
       setActiveQuestion(nextQ);
       activeQuestionRef.current = nextQ;
       const pair = getQuestionPromptPair(nextQ, resolvedLang);
@@ -1099,10 +1199,13 @@ export default function App() {
       nextQuestion: "All key details are saved in your form. Reviewing form now.",
     });
 
+    complaintLifecycleRef.current = "drafted";
+    awaitingAnswerRef.current = false;
     setActiveQuestion(null);
+    activeQuestionRef.current = null;
     setPendingDisambiguation(null);
     setOrbState("speaking");
-    setScreen("form");
+    navigateToScreen("form");
     speakText(
       data.spoken_summary,
       resolvedLang,
@@ -1122,6 +1225,40 @@ export default function App() {
     if (!opts.audioBlob && !rawText && !opts.forceDraftNow) {
       setOrbState("idle");
       return;
+    }
+
+    const hasActiveQuestion = Boolean(activeQuestionRef.current || awaitingAnswerRef.current);
+    const shouldIsolateTextTurn = Boolean(
+      rawText &&
+        shouldStartNewComplaintOnTextTurn({
+          lifecycle: complaintLifecycleRef.current,
+          hasActiveQuestion,
+          forceDraftNow: opts.forceDraftNow,
+          rawText,
+        })
+    );
+    const shouldIsolateAudioTurn = Boolean(
+      !rawText &&
+        opts.audioBlob &&
+        shouldStartNewComplaintOnAudioTurn({
+          lifecycle: complaintLifecycleRef.current,
+          returnedFromForm: returnedFromFormRef.current,
+          hasActiveQuestion,
+          forceDraftNow: opts.forceDraftNow,
+        })
+    );
+
+    if (shouldIsolateTextTurn || shouldIsolateAudioTurn) {
+      startNewComplaintSession({
+        preserveScreen: true,
+        preserveCapture: true,
+        overrideLang: opts.overrideLang ?? null,
+      });
+    }
+
+    const turnSessionId = complaintSessionIdRef.current;
+    if (complaintLifecycleRef.current === "idle") {
+      complaintLifecycleRef.current = "gathering";
     }
 
     setStatusNote(null);
@@ -1152,8 +1289,12 @@ export default function App() {
         formData.append("language", opts.overrideLang || detectedLangRef.current || "auto");
         formData.append("history", JSON.stringify(historyPayload));
         formData.append("known_facts", JSON.stringify(knownFactsRef.current));
-        if (activeDeptRef.current?.id) {
-          formData.append("selected_department_id", activeDeptRef.current.id);
+        const lockedDeptId = resolveSelectedDepartmentId({
+          activeDeptId: activeDeptRef.current?.id || null,
+          userLockedDepartment: userLockedDeptRef.current,
+        });
+        if (lockedDeptId) {
+          formData.append("selected_department_id", lockedDeptId);
         }
         if (opts.forceDraftNow) {
           formData.append("force_draft", "true");
@@ -1173,17 +1314,19 @@ export default function App() {
               language: opts.overrideLang || detectedLangRef.current || "auto",
               history: historyPayload,
               known_facts: knownFactsRef.current,
-              selected_department_id: activeDeptRef.current?.id || null,
+              selected_department_id: lockedDeptId,
               force_draft: Boolean(opts.forceDraftNow),
             }),
           });
         }
+        if (turnSessionId !== complaintSessionIdRef.current) return;
 
         if (res.status === 404) {
           agentTurnSupportedRef.current = false;
         } else if (res.ok) {
           agentTurnSupportedRef.current = true;
           const turnData: AgentTurnResponse = await res.json();
+          if (turnSessionId !== complaintSessionIdRef.current) return;
 
           const resolvedLang =
             turnData.detected_language || turnData.language || detectedLangRef.current || "en-IN";
@@ -1191,7 +1334,9 @@ export default function App() {
 
           const userLocal = turnData.user_transcript_local || rawText;
           if (userLocal) {
-            if (!narrativeRef.current) narrativeRef.current = userLocal;
+            if (!turnData.needs_retry) {
+              narrativeRef.current = appendNarrativeTurn(narrativeRef.current, userLocal);
+            }
             appendFeedTurn({
               role: "user",
               textLocal: userLocal,
@@ -1247,6 +1392,9 @@ export default function App() {
               disambiguate_prompt: turnData.disambiguate_prompt || "",
               disambiguate_prompt_en: turnData.disambiguate_prompt_en,
               candidate_departments: turnData.candidate_departments || [],
+              classification: turnData.classification,
+              jurisdiction: turnData.jurisdiction,
+              authority_resolution: turnData.authority_resolution,
               department: turnData.department,
               verified_statutes: turnData.verified_statutes || [],
               extracted_facts: turnData.extracted_facts || {
@@ -1263,6 +1411,9 @@ export default function App() {
               formal_complaint: turnData.formal_complaint,
               portal_kit: turnData.portal_kit,
             };
+            complaintLifecycleRef.current = "drafted";
+            awaitingAnswerRef.current = false;
+            setPendingDisambiguation(null);
             setAnalysis(fullResult);
             appendFeedTurn({
               role: "agent",
@@ -1275,7 +1426,7 @@ export default function App() {
               langCode: resolvedLang,
               savedChips,
             });
-            setScreen("form");
+            navigateToScreen("form");
             setOrbState("speaking");
             speakText(
               fullResult.spoken_summary,
@@ -1289,9 +1440,14 @@ export default function App() {
           if (turnData.reply_local || turnData.reply_en) {
             if (turnData.needs_retry) {
               consecutiveRetriesRef.current += 1;
+              if (!narrativeRef.current) {
+                complaintLifecycleRef.current = "idle";
+              }
             } else {
               consecutiveRetriesRef.current = 0;
+              complaintLifecycleRef.current = "gathering";
             }
+            awaitingAnswerRef.current = Boolean(turnData.next_question_local);
             const replyLocal = turnData.reply_local || turnData.reply_en || "";
             const replyEn =
               turnData.reply_en && turnData.reply_en !== replyLocal
@@ -1349,12 +1505,30 @@ export default function App() {
           method: "POST",
           body: sttForm,
         });
+        if (turnSessionId !== complaintSessionIdRef.current) return;
         const sttData = await sttRes.json();
+        if (turnSessionId !== complaintSessionIdRef.current) return;
+        resolvedText = sttData.transcript ? String(sttData.transcript).trim() : "";
+        if (
+          resolvedText &&
+          shouldStartNewComplaintOnTextTurn({
+            lifecycle: complaintLifecycleRef.current,
+            hasActiveQuestion: Boolean(activeQuestionRef.current || awaitingAnswerRef.current),
+            forceDraftNow: opts.forceDraftNow,
+            rawText: resolvedText,
+          })
+        ) {
+          startNewComplaintSession({
+            preserveScreen: true,
+            preserveCapture: true,
+            overrideLang: opts.overrideLang ?? null,
+          });
+          complaintLifecycleRef.current = "gathering";
+        }
         if (sttData.detected_language) {
           applyDetectedLanguage(String(sttData.detected_language));
           resolvedLang = String(sttData.detected_language);
         }
-        resolvedText = sttData.transcript ? String(sttData.transcript).trim() : "";
 
         if (!resolvedText && !opts.forceDraftNow) {
           setStatusNote(
@@ -1387,13 +1561,16 @@ export default function App() {
   };
 
   const transcribeFieldAudio = async (fieldKey: string, blob: Blob, mime: string) => {
+    const turnSessionId = complaintSessionIdRef.current;
     try {
       const ext = mime.includes("mp4") ? "mp4" : mime.includes("wav") ? "wav" : "webm";
       const form = new FormData();
       form.append("audio", blob, `field.${ext}`);
       form.append("language", detectedLangRef.current || "auto");
       const res = await fetch("/api/transcribe", { method: "POST", body: form });
+      if (turnSessionId !== complaintSessionIdRef.current) return;
       const data = await res.json();
+      if (turnSessionId !== complaintSessionIdRef.current) return;
       const txt = data.transcript ? String(data.transcript).trim() : "";
       if (txt) {
         await applyFieldVoiceTranscript(fieldKey, txt);
@@ -1634,7 +1811,14 @@ export default function App() {
     if (SpeechRecognition) {
       try {
         const rec = new SpeechRecognition();
-        rec.lang = resolveSpeechLang(detectedLangRef.current || "auto");
+        const resetLangForNewTurn =
+          !fieldTarget &&
+          shouldStartNewComplaintOnAudioTurn({
+            lifecycle: complaintLifecycleRef.current,
+            returnedFromForm: returnedFromFormRef.current,
+            hasActiveQuestion: Boolean(activeQuestionRef.current || awaitingAnswerRef.current),
+          });
+        rec.lang = resolveSpeechLang(resetLangForNewTurn ? "auto" : detectedLangRef.current || "auto");
         rec.interimResults = true;
         rec.continuous = fieldTarget === null;
 
@@ -1800,9 +1984,8 @@ export default function App() {
     stopListeningAndSubmit(true);
 
     if (analysis) {
-      screenRef.current = "form";
       setOrbState("idle");
-      setScreen("form");
+      navigateToScreen("form");
       return;
     }
 
@@ -1817,9 +2000,8 @@ export default function App() {
       return;
     }
 
-    screenRef.current = "form";
     setOrbState("idle");
-    setScreen("form");
+    navigateToScreen("form");
   };
 
   const handleSelectDisambiguation = (cand: CandidateDepartment) => {
@@ -1834,6 +2016,9 @@ export default function App() {
       sla_days: 30,
     };
     setPendingDisambiguation(null);
+    awaitingAnswerRef.current = false;
+    complaintLifecycleRef.current = "gathering";
+    userLockedDeptRef.current = true;
     setActiveDepartment(deptStub);
     activeDeptRef.current = deptStub;
 
@@ -1853,6 +2038,7 @@ export default function App() {
 
   const handleChangeDepartment = async (dept: DepartmentInfo) => {
     setShowDeptPicker(false);
+    userLockedDeptRef.current = true;
     setActiveDepartment(dept);
     activeDeptRef.current = dept;
     if (narrativeRef.current) {
@@ -1885,11 +2071,12 @@ export default function App() {
       return;
     }
 
-    setScreen("actions");
+    navigateToScreen("actions");
   };
 
   const handleVoiceEditCommand = async (e: React.FormEvent) => {
     e.preventDefault();
+    const turnSessionId = complaintSessionIdRef.current;
     const cmd = voiceEditInput.trim();
     if (!cmd || applyingVoiceEdit) return;
     setApplyingVoiceEdit(true);
@@ -1910,11 +2097,13 @@ export default function App() {
           field_values: knownFactsRef.current,
         }),
       });
+      if (turnSessionId !== complaintSessionIdRef.current) return;
       if (!res.ok) {
         setVoiceEditFeedback("Could not apply quick edit right now. Please edit the field directly.");
         return;
       }
       const data: AnalysisResult = await res.json();
+      if (turnSessionId !== complaintSessionIdRef.current) return;
       const nextFacts: Record<string, string> = {
         ...data.extracted_facts.fields,
         ...knownFactsRef.current,
@@ -1985,6 +2174,15 @@ export default function App() {
           details: { ...fc.details, ...knownFacts },
           attachments: fc.attachments,
           urgent_banner: analysis.portal_kit.urgent_banner || null,
+          complaint_domain: fc.complaint_domain || analysis.classification?.domain_name || null,
+          complaint_category: fc.complaint_category || analysis.classification?.category_name || null,
+          complaint_issue_type: fc.complaint_issue_type || analysis.classification?.issue_type_name || null,
+          jurisdiction: analysis.jurisdiction || null,
+          authority_resolution: analysis.authority_resolution || null,
+          verification_status: analysis.portal_kit.portal_verification_status || null,
+          portal_url: analysis.portal_kit.portal_url || null,
+          submission_instructions: analysis.portal_kit.submission_instructions || [],
+          draft_disclaimer: analysis.portal_kit.draft_disclaimer || null,
         }),
       });
       if (!res.ok) {
@@ -2021,24 +2219,39 @@ export default function App() {
     }
   };
 
-  const resetSession = () => {
+  const startNewComplaintSession = (opts?: {
+    preserveScreen?: boolean;
+    preserveCapture?: boolean;
+    overrideLang?: string | null;
+    overrideLangLabel?: string | null;
+  }) => {
     welcomeCancelledRef.current = true;
     stopAllAudio();
-    if (orbState === "listening" || formFieldListening) stopListeningAndSubmit(true);
-    cleanupCaptureResources();
+    if (!opts?.preserveCapture) {
+      if (orbState === "listening" || formFieldListening) stopListeningAndSubmit(true);
+      cleanupCaptureResources();
+    }
     if (streamIntervalRef.current) {
       window.clearInterval(streamIntervalRef.current);
       streamIntervalRef.current = null;
     }
 
-    setScreen("chat");
+    complaintSessionIdRef.current += 1;
+    complaintLifecycleRef.current = "idle";
+    returnedFromFormRef.current = false;
+    awaitingAnswerRef.current = false;
+
+    if (!opts?.preserveScreen) {
+      screenRef.current = "chat";
+      setScreen("chat");
+    }
     setOrbState("idle");
     setHasWelcomed(false);
     consecutiveRetriesRef.current = 0;
     conversationFeedRef.current = [];
-    setDetectedLang(null);
-    setDetectedLangLabel(null);
-    detectedLangRef.current = null;
+    detectedLangRef.current = opts?.overrideLang ?? null;
+    setDetectedLang(opts?.overrideLang ?? null);
+    setDetectedLangLabel(opts?.overrideLangLabel ?? null);
     setConversationFeed([]);
     setStreamingTurnId(null);
     setTurnLangView({});
@@ -2047,6 +2260,7 @@ export default function App() {
     prevSavedCountRef.current = 0;
     setActiveDepartment(null);
     activeDeptRef.current = null;
+    userLockedDeptRef.current = false;
     narrativeRef.current = "";
     setPendingDisambiguation(null);
     setActiveQuestion(null);
@@ -2062,6 +2276,23 @@ export default function App() {
     setTypedInput("");
     setVoiceEditInput("");
     setVoiceEditFeedback(null);
+  };
+
+  const resetSession = () => {
+    startNewComplaintSession();
+  };
+
+  const navigateToScreen = (target: ScreenMode) => {
+    const leavingSubscreenToChat =
+      (screenRef.current === "form" || screenRef.current === "actions") && target === "chat";
+    screenRef.current = target;
+    setScreen(target);
+    if (leavingSubscreenToChat) {
+      // Navigating between screens preserves the active complaint, while releasing any
+      // form-level department lock so starting a new complaint from voice never reuses it.
+      returnedFromFormRef.current = true;
+      userLockedDeptRef.current = false;
+    }
   };
 
   const detectedHeaderLabel = detectedLang
@@ -2140,7 +2371,7 @@ export default function App() {
             className={`form-counter-pill ${formPulse ? "pulse" : ""}`}
             onClick={() => {
               if (screen === "form") {
-                setScreen("chat");
+                navigateToScreen("chat");
               } else {
                 void handleEndVoiceToForm();
               }
@@ -2194,10 +2425,11 @@ export default function App() {
             {conversationFeed.length === 0 ? (
               <div className="empty-editorial">
                 <div className="empty-badge">Zero-Login · Pan-India Voice</div>
-                <h2>Speak your problem in any language.</h2>
+                <h2>Speak any legal or civic problem in your language.</h2>
                 <p>
-                  Tap the glowing orb below and talk naturally in Hindi, Bhojpuri, Telugu,
-                  Bengali, Marathi, or English. NyayaDoot fills your legal petition automatically.
+                  Tap the glowing orb below and talk naturally in any Indian language. NyayaDoot
+                  handles everything from housing, workplace, and police matters to electricity,
+                  water, banking, and consumer petitions.
                 </p>
               </div>
             ) : (
@@ -2339,6 +2571,27 @@ export default function App() {
 
           {/* Pinned Bottom Voice Dock */}
           <div className="voice-dock-wrap">
+            {analysis && (
+              <div className="live-transcript-pill">
+                <span>Draft ready ({activeFullDept?.short_title || analysis.department.short_title}) · </span>
+                <button
+                  type="button"
+                  className="micro-action-btn"
+                  onClick={() => navigateToScreen("form")}
+                >
+                  View Form
+                </button>
+                <span> · </span>
+                <button
+                  type="button"
+                  className="micro-action-btn"
+                  onClick={() => startNewComplaintSession()}
+                >
+                  ＋ New Complaint
+                </button>
+              </div>
+            )}
+
             {(liveSpeechCaption || orbState === "listening") && (
               <div className="live-transcript-pill" aria-live="polite">
                 {liveSpeechCaption || "Listening... speak naturally in your language"}
@@ -2433,7 +2686,7 @@ export default function App() {
       {screen === "form" && (
         <main className="subscreen-scroll slide-in">
           <div className="subscreen-nav">
-            <button type="button" className="btn-back" onClick={() => setScreen("chat")}>
+            <button type="button" className="btn-back" onClick={() => navigateToScreen("chat")}>
               ← Back to Voice
             </button>
             <span className="subscreen-title">Auto-Filled Form</span>
@@ -2446,7 +2699,7 @@ export default function App() {
                 Speak your problem on the Voice screen or pick a sample case so NyayaDoot can
                 auto-fill your legal petition.
               </p>
-              <button type="button" className="btn-solid-dark" onClick={() => setScreen("chat")}>
+              <button type="button" className="btn-solid-dark" onClick={() => navigateToScreen("chat")}>
                 🎙️ Back to Voice Interaction
               </button>
             </section>
@@ -2498,22 +2751,54 @@ export default function App() {
                 )}
 
                 <div className="route-grid">
+                  {analysis.classification?.domain_name && (
+                    <div className="route-span">
+                      <span className="meta-label">Complaint Classification (Domain › Category)</span>
+                      <strong>
+                        {analysis.classification.domain_name} › {analysis.classification.category_name}
+                        {analysis.classification.issue_type_name ? ` (${analysis.classification.issue_type_name})` : ""}
+                      </strong>
+                    </div>
+                  )}
                   <div>
-                    <span className="meta-label">Matched Department</span>
+                    <span className="meta-label">Resolved Authority</span>
                     <strong>{analysis.department.name}</strong>
                   </div>
                   <div>
                     <span className="meta-label">Target Portal</span>
-                    <span>{analysis.department.portal}</span>
+                    <span>
+                      {analysis.department.portal}
+                      {analysis.portal_kit.verification_label ? ` · ${analysis.portal_kit.verification_label}` : ""}
+                    </span>
                   </div>
                   <div>
                     <span className="meta-label">Expected SLA</span>
                     <span>{analysis.portal_kit.sla_days} days</span>
                   </div>
                   <div>
-                    <span className="meta-label">Confidence</span>
-                    <span>{Math.round(analysis.confidence * 100)}%</span>
+                    <span className="meta-label">Classification vs Authority Confidence</span>
+                    <span>
+                      {Math.round(analysis.confidence * 100)}%
+                      {typeof analysis.authority_resolution?.authority_confidence === "number"
+                        ? ` / ${Math.round(analysis.authority_resolution.authority_confidence * 100)}%`
+                        : ""}
+                    </span>
                   </div>
+                  {(analysis.jurisdiction?.state || analysis.jurisdiction?.municipality || analysis.jurisdiction?.ward) && (
+                    <div className="route-span">
+                      <span className="meta-label">Parsed Jurisdiction</span>
+                      <span>
+                        {[
+                          analysis.jurisdiction.ward,
+                          analysis.jurisdiction.municipality,
+                          analysis.jurisdiction.district,
+                          analysis.jurisdiction.state,
+                        ]
+                          .filter(Boolean)
+                          .join(", ")}
+                      </span>
+                    </div>
+                  )}
                   <div className="route-span">
                     <span className="meta-label">Escalation Authority</span>
                     <span>{analysis.department.escalation_authority}</span>
@@ -2523,7 +2808,19 @@ export default function App() {
                 {showDeptPicker && (
                   <div className="dept-picker-list">
                     {(allDepartments.length > 0
-                      ? allDepartments
+                      ? [
+                          ...allDepartments,
+                          {
+                            id: "dept_general_legal",
+                            category: "general_legal_grievance",
+                            name: "Appropriate Statutory Authority / Legal Redressal Forum",
+                            short_title: "General Legal & Civic Petition (Other Legal Matters)",
+                            portal: "CPGRAMS / NALSA Legal Aid / Appropriate Portal",
+                            portal_url: "https://pgportal.gov.in/",
+                            escalation_authority: "Appellate Authority / DLSA / Competent Court",
+                            sla_days: 30,
+                          },
+                        ]
                       : analysis.candidate_departments.map((c) => ({
                           id: c.id,
                           name: c.name,
@@ -2675,7 +2972,7 @@ export default function App() {
       {screen === "actions" && analysis && (
         <main className="subscreen-scroll slide-in">
           <div className="subscreen-nav">
-            <button type="button" className="btn-back" onClick={() => setScreen("form")}>
+            <button type="button" className="btn-back" onClick={() => navigateToScreen("form")}>
               ← Edit Form Details
             </button>
             <span className="subscreen-title">Final Action Hub</span>
@@ -2706,23 +3003,48 @@ export default function App() {
               </button>
             </div>
 
-            {/* 2. Open Official Website */}
+            {/* 2. Official Website / Submission Verification */}
             <div className="hub-card">
               <div className="hub-card-info">
-                <span className="hub-step-tag">Action 2 · Official Portal</span>
-                <h2>Open Official Website</h2>
+                <span className="hub-step-tag">
+                  Action 2 · {analysis.portal_kit.verification_label || "Official Portal"}
+                </span>
+                <h2>
+                  {analysis.portal_kit.portal_url &&
+                  analysis.portal_kit.portal_verification_status !== "unverified"
+                    ? "Open Official Website"
+                    : "Verify Local Submission Channel"}
+                </h2>
                 <p>
                   {analysis.portal_kit.target_portal} · SLA {analysis.portal_kit.sla_days} days
                 </p>
+                {analysis.portal_kit.submission_instructions &&
+                  analysis.portal_kit.submission_instructions.length > 0 && (
+                    <ul className="legal-ul" style={{ marginTop: "8px" }}>
+                      {analysis.portal_kit.submission_instructions.map((step, i) => (
+                        <li key={i}>{step}</li>
+                      ))}
+                    </ul>
+                  )}
               </div>
-              <a
-                href={analysis.portal_kit.portal_url}
-                target="_blank"
-                rel="noreferrer"
-                className="btn-teal-solid btn-full"
-              >
-                🌐 Open Official Website ↗
-              </a>
+              {analysis.portal_kit.portal_url &&
+              analysis.portal_kit.portal_verification_status !== "unverified" ? (
+                <a
+                  href={analysis.portal_kit.portal_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-teal-solid btn-full"
+                >
+                  🌐 Open Official Website ↗
+                </a>
+              ) : (
+                <div className="alert-strip warning">
+                  <strong>Official Portal Unverified</strong>
+                  <p>
+                    No single official URL is pre-verified for this local body. Please verify your state or municipal website before submitting.
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* 3. Call Helpline */}
@@ -2765,7 +3087,7 @@ export default function App() {
           </section>
 
           <div className="footer-action-row">
-            <button type="button" className="btn-outline" onClick={() => setScreen("form")}>
+            <button type="button" className="btn-outline" onClick={() => navigateToScreen("form")}>
               ← Edit Form Details
             </button>
             <button type="button" className="btn-solid-dark" onClick={resetSession}>
@@ -2843,12 +3165,9 @@ export default function App() {
                       type="button"
                       className="sheet-preset-btn"
                       onClick={() => {
-                        setSheetOpen(false);
-                        screenRef.current = "chat";
-                        setScreen("chat");
-                        welcomeCancelledRef.current = true;
-                        stopAllAudio();
-                        stopListeningAndSubmit(true);
+                        startNewComplaintSession({
+                          overrideLang: p.language,
+                        });
                         applyDetectedLanguage(p.language);
                         void submitUserTurn({
                           text: p.text,

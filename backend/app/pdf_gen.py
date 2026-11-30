@@ -286,7 +286,7 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     template = payload.get("pdf_template") or "generic"
     doc_title, doc_subtitle = TEMPLATE_TITLES.get(
         template,
-        ("FORMAL CITIZEN GRIEVANCE / ACTION PETITION", "Grounded in Verified Indian Statutes"),
+        ("FORMAL CITIZEN GRIEVANCE / LEGAL PETITION", "Grounded in Applicable Indian Legal & Statutory Provisions"),
     )
 
     today = datetime.now().strftime("%d %B %Y")
@@ -308,6 +308,30 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     details: dict[str, Any] = dict(payload.get("details") or {})
     attachments: list[str] = list(payload.get("attachments") or [])
     urgent_banner = payload.get("urgent_banner")
+
+    complaint_domain = payload.get("complaint_domain")
+    complaint_category = payload.get("complaint_category")
+    complaint_issue_type = payload.get("complaint_issue_type")
+    jurisdiction_info = payload.get("jurisdiction") if isinstance(payload.get("jurisdiction"), dict) else {}
+    auth_res = payload.get("authority_resolution") if isinstance(payload.get("authority_resolution"), dict) else {}
+    verif_status = str(
+        payload.get("verification_status")
+        or auth_res.get("verification_status")
+        or "verified_umbrella_only"
+    )
+    if verif_status == "verified":
+        auth_status_label = "Confirmed Authority (Verified Official Portal)"
+    elif verif_status == "verified_umbrella_only":
+        auth_status_label = "Suggested Authority (Verified Umbrella Portal: CPGRAMS / State Portal)"
+    else:
+        auth_status_label = "Unverified Authority / Portal (Verify Local Office Before Filing)"
+
+    portal_url = str(payload.get("portal_url") or auth_res.get("portal_url") or "").strip() or None
+    submission_instructions: list[str] = list(payload.get("submission_instructions") or [])
+    draft_disclaimer = str(
+        payload.get("draft_disclaimer")
+        or "Prepared with NyayaDoot as a citizen reference draft only. NyayaDoot has NOT submitted this complaint to any government portal or authority."
+    )
 
     story: list[Any] = []
     story.append(Paragraph(_safe(doc_title), title_style))
@@ -370,15 +394,26 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
     story.append(Paragraph(f"<b>Subject:</b> {_safe(subject)}", body_style))
     story.append(Spacer(1, 5))
 
-    # Particulars table combining core & department-specific extracted facts
+    # Particulars table combining core, taxonomy, jurisdiction & department-specific extracted facts
     age = details.get("age") or payload.get("age")
-    table_rows: list[list[str]] = [
-        ["Complainant / Applicant", str(complainant)],
-    ]
+    table_rows: list[list[str]] = []
+    if complaint_domain or complaint_category:
+        cat_text = " > ".join(p for p in (complaint_domain, complaint_category, complaint_issue_type) if p)
+        table_rows.append(["Complaint Classification", cat_text])
+    table_rows.append(["Complainant / Applicant", str(complainant)])
     if age:
         age_str = str(age).strip()
         table_rows.append(["Applicant Age", f"{age_str} years" if age_str.isdigit() else age_str])
     table_rows.append(["Location / Jurisdiction", str(location)])
+    if jurisdiction_info.get("state") or jurisdiction_info.get("district") or jurisdiction_info.get("municipality"):
+        j_parts = [
+            f"State: {jurisdiction_info['state']}" if jurisdiction_info.get("state") else None,
+            f"District: {jurisdiction_info['district']}" if jurisdiction_info.get("district") else None,
+            f"Body: {jurisdiction_info['municipality']}" if jurisdiction_info.get("municipality") else None,
+            f"Settlement: {jurisdiction_info['settlement_type']}" if jurisdiction_info.get("settlement_type") and jurisdiction_info["settlement_type"] != "unknown" else None,
+        ]
+        if any(j_parts):
+            table_rows.append(["Resolved Jurisdiction", " | ".join(p for p in j_parts if p)])
     if duration and duration != "Not specified":
         table_rows.append(["Pending Duration", str(duration)])
     if amount and amount != "N/A":
@@ -392,13 +427,21 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
             label = (
                 "Incident / Transaction Date"
                 if template in {"rbi_ombudsman", "cyber_1930", "consumer_edaakhil"}
-                else "Issue Start / Incident Date"
+                else (
+                    "Incident / Cause of Action Date"
+                    if template == "generic"
+                    else "Issue Start / Incident Date"
+                )
             )
         else:
             label = FIELD_DISPLAY_LABELS.get(key, key.replace("_", " ").title())
         table_rows.append([label, str(val)])
 
-    table_rows.append(["Target Official Portal", str(portal)])
+    table_rows.append(["Recommended Authority Status", auth_status_label])
+    if verif_status == "unverified" or not portal_url:
+        table_rows.append(["Target Official Portal", f"{portal} (Direct URL unverified)"])
+    else:
+        table_rows.append(["Target Official Portal", f"{portal} ({portal_url})"])
     table_rows.append(["Escalation / Appellate Authority", str(escalation)])
 
     tbl = Table([[_safe(c) for c in row] for row in table_rows], colWidths=[58 * mm, 116 * mm])
@@ -570,11 +613,32 @@ def build_petition_pdf(payload: dict[str, Any]) -> bytes:
         for item in attachments:
             story.append(Paragraph(f"[ ]  {_safe(item)}", body_style))
 
-    story.append(Spacer(1, 10))
+    story.append(Paragraph("5. Submission Guidance & Verification Notice", heading_style))
+    if submission_instructions:
+        for idx, step in enumerate(submission_instructions, start=1):
+            story.append(Paragraph(f"{idx}. {_safe(step)}", body_style))
+    else:
+        if verif_status == "unverified" or not portal_url:
+            story.append(
+                Paragraph(
+                    f"Please submit this petition directly with {_safe(dept_name)}. Note: Direct official portal URL is currently unverified — confirm your local authority portal before submitting.",
+                    body_style,
+                )
+            )
+        else:
+            story.append(
+                Paragraph(
+                    f"Submit this draft via {_safe(portal)} ({_safe(portal_url)}) or directly with {_safe(dept_name)}.",
+                    body_style,
+                )
+            )
+
+    story.append(Spacer(1, 8))
     story.append(
         Paragraph(
             f"<b>Verification:</b> I declare that the facts stated above are true to the best of my knowledge and belief.<br/><br/>"
-            f"Yours faithfully,<br/><b>{_safe(complainant)}</b><br/>Date: {today} | Place: {_safe(location)}",
+            f"Yours faithfully,<br/><b>{_safe(complainant)}</b><br/>Date: {today} | Place: {_safe(location)}<br/><br/>"
+            f"<i>{_safe(draft_disclaimer)}</i>",
             body_style,
         )
     )

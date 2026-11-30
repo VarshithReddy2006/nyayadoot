@@ -1,0 +1,1270 @@
+{
+  "version": "2.0.0",
+  "domains": [
+    {
+      "id": "domain_water_supply",
+      "display_name": "Water Supply",
+      "description": "Drinking water shortages, irregular supply, low pressure, and distribution pipeline leakages."
+    },
+    {
+      "id": "domain_water_quality",
+      "display_name": "Water Quality & Contamination",
+      "description": "Polluted, foul-smelling, sewage-mixed, or unsafe drinking water."
+    },
+    {
+      "id": "domain_sewerage_sanitation",
+      "display_name": "Sewerage & Sanitation",
+      "description": "Sewage overflows, open/damaged manholes, blocked sewer lines, and public sanitation."
+    },
+    {
+      "id": "domain_solid_waste",
+      "display_name": "Solid Waste Management",
+      "description": "Missed garbage collection, overflowing community bins, and illegal open dumping."
+    },
+    {
+      "id": "domain_drainage_stormwater",
+      "display_name": "Drainage & Stormwater",
+      "description": "Rainwater accumulation, choked stormwater drains, and road/neighbourhood waterlogging."
+    },
+    {
+      "id": "domain_electricity",
+      "display_name": "Electricity & Power Infrastructure",
+      "description": "Power outages, transformer/feeder faults, exposed electrical wires, damaged poles, and billing disputes."
+    },
+    {
+      "id": "domain_public_infrastructure",
+      "display_name": "Public Lighting & Street Infrastructure",
+      "description": "Non-functional streetlights, dark alleys, and municipal public lighting fixtures."
+    },
+    {
+      "id": "domain_roads_transport",
+      "display_name": "Roads & Transportation",
+      "description": "Road potholes, damaged carriageways, highway defects, and road safety hazards."
+    },
+    {
+      "id": "domain_public_health",
+      "display_name": "Public Health & Hospitals",
+      "description": "Government hospital service denial, PM-JAY cashless refusal, and medical overcharging."
+    },
+    {
+      "id": "domain_consumer",
+      "display_name": "Consumer Grievances",
+      "description": "Defective products, warranty refusals, refund delays, and service deficiencies."
+    },
+    {
+      "id": "domain_banking_cyber",
+      "display_name": "Banking, UPI & Cyber Crime",
+      "description": "Failed banking/UPI transactions, Ombudsman escalations, and online phishing/UPI scams."
+    },
+    {
+      "id": "domain_civic_admin",
+      "display_name": "Civic Administration, Welfare & Justice",
+      "description": "Social welfare pensions, PDS ration, MGNREGA wages, RTPS certificates, RTI applications, and FIR refusal."
+    },
+    {
+      "id": "domain_general_legal",
+      "display_name": "Other Legal & Statutory Matters",
+      "description": "Tenancy, private employment wages, property/encroachment, cheque bounce, RERA, and other legal grievances."
+    }
+  ],
+  "categories": [
+    {
+      "id": "cat_water_supply_shortage",
+      "domain_id": "domain_water_supply",
+      "display_name": "Drinking Water Supply & Pipeline Leakage",
+      "description": "Disruption of piped drinking water supply, zero water pressure, or leaking supply pipelines.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_municipal_water",
+      "pdf_template": "municipal_water",
+      "statute_categories": ["civic_water_sanitation"],
+      "issue_types": [
+        {
+          "id": "issue_no_water_supply",
+          "display_name": "No Drinking Water Supply / Irregular Supply",
+          "description": "Tap water supply stopped or extremely low pressure.",
+          "sub_issues": ["complete_cut_off", "low_pressure", "missed_tanker_schedule"],
+          "weighted_keywords": {
+            "water supply": 6,
+            "drinking water": 5,
+            "no water": 5,
+            "paani nahi": 5,
+            "pani nahi": 5,
+            "tap": 3,
+            "पानी नहीं": 5,
+            "पेयजल": 5,
+            "త్రాగునీరు": 5,
+            "మంచి నీరు": 5,
+            "కుళాయి": 4,
+            "குடிநீர்": 5,
+            "ಕುಡಿಯುವ ನೀರು": 5,
+            "পানীয় জল": 5,
+            "manchi neellu": 5,
+            "tanni": 4,
+            "thanni": 4
+          }
+        },
+        {
+          "id": "issue_pipeline_leakage",
+          "display_name": "Water Pipeline Leakage / Burst Pipe",
+          "description": "Leaking municipal drinking water pipe or damaged distribution valve.",
+          "sub_issues": ["main_distribution_leak", "street_valve_leak"],
+          "weighted_keywords": {
+            "water pipeline": 6,
+            "pipeline": 5,
+            "pipe": 4,
+            "leak": 3,
+            "leaking": 4,
+            "burst pipe": 5,
+            "पाइप": 4,
+            "पाइपलाइन": 5,
+            "गळती": 4
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "water": 3,
+        "water supply": 5,
+        "drinking water": 5,
+        "water problem": 4,
+        "paani": 4,
+        "pani": 4,
+        "jal": 4,
+        "tap": 3,
+        "pipe": 4,
+        "pipeline": 5,
+        "leak": 3,
+        "leaking": 4,
+        "पानी": 4,
+        "जल": 4,
+        "నీళ్ళు": 4,
+        "త్రాగునీరు": 5,
+        "మంచి నీరు": 5,
+        "neellu": 4,
+        "manchi neellu": 5,
+        "জল": 4,
+        "পানীয় জল": 5,
+        "पाणी": 4,
+        "गळती": 4,
+        "தண்ணீர்": 4,
+        "குடிநீர்": 5,
+        "tanni": 4,
+        "thanni": 4,
+        "ನೀರು": 4,
+        "ಕುಡಿಯುವ ನೀರು": 5
+      },
+      "semantic_examples": [
+        "There is no water supply in my locality.",
+        "There is a leaking municipal water pipeline.",
+        "Our street taps have had no drinking water for 4 days."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["consumer_id", "incident_date"],
+      "clarification_conditions": [
+        "Trigger clarification when only bare 'water' appears outdoors without supply/drinking/tap/pipe context.",
+        "Ask for municipality/ward/gram panchayat if settlement jurisdiction is unknown."
+      ]
+    },
+    {
+      "id": "cat_water_quality_contamination",
+      "domain_id": "domain_water_quality",
+      "display_name": "Contaminated / Polluted Drinking Water",
+      "description": "Muddy, foul-smelling, chemically polluted, or sewage-mixed water arriving in drinking taps.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_municipal_water",
+      "pdf_template": "municipal_water",
+      "statute_categories": ["civic_water_sanitation"],
+      "issue_types": [
+        {
+          "id": "issue_sewage_mixed_drinking_water",
+          "display_name": "Sewage Mixing in Drinking Water Pipe",
+          "description": "Contaminated or smelly drinking water in household tap lines.",
+          "sub_issues": ["sewage_cross_connection", "discolored_foul_smell"],
+          "weighted_keywords": {
+            "contaminated": 6,
+            "contaminated water": 7,
+            "polluted water": 6,
+            "dirty drinking water": 7,
+            "foul smell": 5,
+            "दूषित पानी": 6,
+            "गंदा पानी": 5,
+            "ganda paani": 5,
+            "दूषित पाणी": 6
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "contaminated": 6,
+        "contaminated water": 7,
+        "polluted": 5,
+        "foul smell": 4,
+        "dirty drinking water": 7,
+        "दूषित पानी": 6,
+        "गंदा पानी": 5,
+        "ganda paani": 5,
+        "दूषित पाणी": 6,
+        "peene ke paani": 5
+      },
+      "semantic_examples": [
+        "Contaminated foul-smelling drinking water is coming in our taps.",
+        "Sewage water is mixing into the drinking water pipeline."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["incident_date"],
+      "clarification_conditions": [
+        "Distinguish contaminated tap/drinking water inside supply lines from outdoor surface waterlogging."
+      ]
+    },
+    {
+      "id": "cat_sewerage_overflow",
+      "domain_id": "domain_sewerage_sanitation",
+      "display_name": "Sewerage Overflow & Blocked Sewer Drains",
+      "description": "Overflowing sewage lines, choked sanitary drains, open manholes, and public sanitation hazards.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_municipal_water",
+      "pdf_template": "municipal_water",
+      "statute_categories": ["civic_water_sanitation"],
+      "issue_types": [
+        {
+          "id": "issue_sewage_drain_overflow",
+          "display_name": "Sewerage / Nala Overflow",
+          "description": "Blocked sewer line or sanitation drain overflowing onto streets.",
+          "sub_issues": ["blocked_sewer_pipe", "open_manhole"],
+          "weighted_keywords": {
+            "sewage": 6,
+            "sewer": 6,
+            "drainage": 4,
+            "drain": 5,
+            "nala": 5,
+            "nali": 5,
+            "manhole": 5,
+            "sanitation": 4,
+            "नाली": 5,
+            "मोरी": 4,
+            "గటర్": 5,
+            "కాలువ": 5,
+            "నర్దమా": 5,
+            "சாக்கடை": 5,
+            "तुंबलेली गटार": 6,
+            "নর্দমা": 5
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "sewage": 6,
+        "sewer": 6,
+        "sewerage": 6,
+        "drain": 5,
+        "nala": 5,
+        "nali": 5,
+        "manhole": 5,
+        "sanitation": 4,
+        "overflowing": 3,
+        "नाली": 5,
+        "मोरी": 4,
+        "కాలువ": 5,
+        "নর্দমা": 5,
+        "तुंबलेली गटार": 6,
+        "சாக்கடை": 5
+      },
+      "semantic_examples": [
+        "The sewage drain is overflowing.",
+        "Open manhole and choked sewer line in our lane."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["incident_date"],
+      "clarification_conditions": [
+        "Ask for locality/ward to resolve Municipal Sewerage Board vs ULB/Gram Panchayat."
+      ]
+    },
+    {
+      "id": "cat_solid_waste_collection",
+      "domain_id": "domain_solid_waste",
+      "display_name": "Garbage Collection & Solid Waste Management",
+      "description": "Uncollected household/street garbage, overflowing dustbins, and open waste dumping.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_municipal_water",
+      "pdf_template": "generic",
+      "statute_categories": ["civic_water_sanitation"],
+      "issue_types": [
+        {
+          "id": "issue_uncollected_garbage",
+          "display_name": "Garbage Collection Delay / Open Dumping",
+          "description": "Door-to-door collection missed or public garbage dump left uncleared.",
+          "sub_issues": ["missed_collection", "garbage_blocking_drain"],
+          "weighted_keywords": {
+            "garbage": 7,
+            "solid waste": 7,
+            "waste": 4,
+            "trash": 5,
+            "kachra": 6,
+            "dustbin": 5,
+            "dumping": 4,
+            "कचरा": 6,
+            "कचड़ा": 6,
+            "చెత్త": 6,
+            "ময়লা": 5
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "garbage": 7,
+        "solid waste": 7,
+        "waste collection": 6,
+        "trash": 5,
+        "kachra": 6,
+        "dustbin": 5,
+        "कचरा": 6,
+        "कचड़ा": 6,
+        "చెత్త": 6,
+        "ময়লা": 5
+      },
+      "semantic_examples": [
+        "Garbage has not been collected for two weeks.",
+        "Garbage blocking a drainage system."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["incident_date"],
+      "clarification_conditions": [
+        "Ask for ward/municipality so the Solid Waste / Sanitation Wing can be identified."
+      ]
+    },
+    {
+      "id": "cat_stormwater_drainage",
+      "domain_id": "domain_drainage_stormwater",
+      "display_name": "Stormwater Drainage & Rainwater Accumulation",
+      "description": "Stagnant rainwater, monsoon waterlogging, and blocked roadside stormwater drains.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_general_legal",
+      "pdf_template": "generic",
+      "statute_categories": ["civic_water_sanitation", "general_legal_grievance"],
+      "issue_types": [
+        {
+          "id": "issue_stagnant_rainwater",
+          "display_name": "Stagnant Rainwater / Monsoon Waterlogging",
+          "description": "Rainwater accumulating outside homes or on streets.",
+          "sub_issues": ["roadside_stagnation", "storm_drain_choked"],
+          "weighted_keywords": {
+            "rainwater": 6,
+            "rain water": 6,
+            "stormwater": 6,
+            "storm water": 6,
+            "waterlogging": 6,
+            "water logging": 6,
+            "stagnant": 4,
+            "rainfall": 4,
+            "jal bharav": 6,
+            "जलभराव": 6
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "rainwater": 6,
+        "rain water": 6,
+        "stormwater": 6,
+        "storm water": 6,
+        "waterlogging": 6,
+        "water logging": 6,
+        "stagnant": 4,
+        "rainfall": 4,
+        "जलभराव": 6,
+        "jal bharav": 6
+      },
+      "semantic_examples": [
+        "There is stagnant rainwater outside my house.",
+        "Heavy rainwater waterlogging on our colony road."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["incident_date"],
+      "clarification_conditions": [
+        "When bare outdoor water accumulation or rainfall entry occurs, clarify whether cause is municipal drain backflow, leaking water pipe, or stormwater runoff."
+      ]
+    },
+    {
+      "id": "cat_electricity_supply",
+      "domain_id": "domain_electricity",
+      "display_name": "Electricity Power Outage & Transformer Faults",
+      "description": "Prolonged power outages, load shedding, burnt transformers, and low voltage supply.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_electricity",
+      "pdf_template": "electricity_cgrf",
+      "statute_categories": ["civic_electricity"],
+      "issue_types": [
+        {
+          "id": "issue_power_outage",
+          "display_name": "Power Outage / No Electricity",
+          "description": "Area or household electricity outage or severe voltage drop.",
+          "sub_issues": ["blackout", "voltage_fluctuation"],
+          "weighted_keywords": {
+            "electricity": 5,
+            "power outage": 6,
+            "power cut": 5,
+            "power shortage": 5,
+            "no electricity": 6,
+            "no power": 5,
+            "no current": 5,
+            "unavailable": 2,
+            "bijli": 5,
+            "బిజలీ": 5,
+            "విద్యుత్": 5,
+            "కరెంట్": 5,
+            "current ravatledu": 5,
+            "மின்சாரம்": 5,
+            "बिजली": 5,
+            "వీజ్": 5,
+            "વીજ": 5,
+            "বিদ্যুৎ": 5
+          }
+        },
+        {
+          "id": "issue_transformer_fault",
+          "display_name": "Damaged / Burnt Distribution Transformer",
+          "description": "Faulty or burnt local distribution transformer or feeder.",
+          "sub_issues": ["transformer_burnt", "feeder_tripping"],
+          "weighted_keywords": {
+            "transformer": 6,
+            "feeder": 5,
+            "substation": 5,
+            "ट्रांसफार्मर": 6,
+            "ట్రాన్స్ఫార్మర్": 6,
+            "ట్రాన్స్‌ఫార్మర్": 6,
+            "ট্রান্সফরমার": 6
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "electricity": 5,
+        "electricity shortage": 5,
+        "power": 3,
+        "power shortage": 5,
+        "power cut": 5,
+        "power failure": 5,
+        "no power": 5,
+        "no electricity": 6,
+        "no current": 5,
+        "load shedding": 5,
+        "blackout": 5,
+        "outage": 5,
+        "transformer": 6,
+        "feeder": 5,
+        "substation": 5,
+        "voltage": 5,
+        "discom": 5,
+        "bijli": 5,
+        "bijli nahi": 5,
+        "bijli kat": 5,
+        "current nahi": 5,
+        "light nahi": 5,
+        "current ravatledu": 6,
+        "current bill": 4,
+        "बिजली": 5,
+        "बिजली कटौती": 5,
+        "बिजली नहीं": 5,
+        "ट्रांसफार्मर": 6,
+        "बत्ती गुल": 5,
+        "वोल्टेज": 5,
+        "కరెంట్": 5,
+        "కరెంట్ పోయింది": 6,
+        "విద్యుత్": 5,
+        "ట్రాన్స్ఫార్మర్": 6,
+        "ట్రాన్స్‌ఫార్మర్": 6,
+        "বিদ্যুৎ": 5,
+        "বিদ্যুৎ নেই": 6,
+        "ট্রান্সফরমার": 6,
+        "वीज": 5,
+        "वीज नाही": 5,
+        "ट्रान्सफॉर्मर": 6,
+        "மின்சாரம்": 5,
+        "மின் தடை": 6,
+        "ವಿದ್ಯುತ್": 5,
+        "ಕರೆಂಟ್": 5
+      },
+      "semantic_examples": [
+        "Our electricity has been unavailable since yesterday.",
+        "The transformer near my house is damaged."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["consumer_no", "incident_date"],
+      "clarification_conditions": [
+        "Ask for locality/state/DISCOM zone when state electricity utility is unknown."
+      ]
+    },
+    {
+      "id": "cat_electricity_safety_infra",
+      "domain_id": "domain_electricity",
+      "display_name": "Electrical Safety Hazards, Exposed Wires & Damaged Poles",
+      "description": "Live or exposed electrical wires, snapping overhead cables, sparking, and storm-damaged electric poles.",
+      "parent_category_id": "cat_electricity_supply",
+      "legacy_department_id": "dept_electricity",
+      "pdf_template": "electricity_cgrf",
+      "statute_categories": ["civic_electricity"],
+      "issue_types": [
+        {
+          "id": "issue_exposed_wires",
+          "display_name": "Exposed / Hanging Live Electrical Wires",
+          "description": "Dangerously hanging or exposed overhead power cables on street/road.",
+          "sub_issues": ["bare_live_wire", "snapped_overhead_cable"],
+          "weighted_keywords": {
+            "exposed electrical wires": 7,
+            "electrical wires": 6,
+            "exposed wire": 6,
+            "exposed wires": 6,
+            "live wire": 6,
+            "wire": 4,
+            "wires": 4,
+            "short circuit": 5,
+            "शॉर्ट सर्किट": 5,
+            "तार टूटल": 6
+          }
+        },
+        {
+          "id": "issue_damaged_electric_pole",
+          "display_name": "Damaged / Tilted / Fallen Electrical Pole",
+          "description": "Leaning or storm-damaged electricity distribution pole posing hazard.",
+          "sub_issues": ["storm_damaged_pole", "leaning_rusted_pole"],
+          "weighted_keywords": {
+            "electrical pole": 7,
+            "electric pole": 7,
+            "pole": 4,
+            "poles": 4
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "exposed electrical wires": 7,
+        "electrical wires": 6,
+        "exposed wires": 6,
+        "exposed wire": 6,
+        "live wire": 6,
+        "electrical pole": 7,
+        "electric pole": 7,
+        "wire": 4,
+        "wires": 4,
+        "pole": 4,
+        "poles": 4,
+        "short circuit": 5,
+        "electrocution": 6,
+        "शॉर्ट सर्किट": 5,
+        "तार टूटल": 6
+      },
+      "semantic_examples": [
+        "There are exposed electrical wires on the road.",
+        "An electrical pole damaged during a storm."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["incident_date"],
+      "clarification_conditions": [
+        "Always distinguish electrical distribution safety hazards from municipal road repairs."
+      ]
+    },
+    {
+      "id": "cat_electricity_billing",
+      "domain_id": "domain_electricity",
+      "display_name": "Electricity Meter & Billing Disputes",
+      "description": "Inflated electricity bills, faulty meters, wrong tariff billing, or disconnection threats.",
+      "parent_category_id": "cat_electricity_supply",
+      "legacy_department_id": "dept_electricity",
+      "pdf_template": "electricity_cgrf",
+      "statute_categories": ["civic_electricity"],
+      "issue_types": [
+        {
+          "id": "issue_wrong_bill_meter",
+          "display_name": "Wrong Electricity Bill / Faulty Meter",
+          "description": "Defective meter reading or erroneous DISCOM bill.",
+          "sub_issues": ["inflated_bill", "burnt_defective_meter"],
+          "weighted_keywords": {
+            "electric bill": 6,
+            "electricity bill": 6,
+            "meter": 5,
+            "bill": 3,
+            "मीटर": 5,
+            "మీటర్": 5,
+            "মিটার": 5,
+            "वीज बिल": 6,
+            "மின் கட்டணம்": 6
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "electric bill": 6,
+        "electricity bill": 6,
+        "meter": 5,
+        "discom": 4,
+        "bill": 3,
+        "current bill": 5,
+        "मीटर": 5,
+        "మీటర్": 5,
+        "মিটার": 5,
+        "वीज बिल": 6,
+        "மின் கட்டணம்": 6
+      },
+      "semantic_examples": [
+        "My electricity meter is faulty and the DISCOM bill is inflated."
+      ],
+      "required_fields": ["complainant_name", "location", "consumer_no", "duration"],
+      "optional_fields": ["amount", "incident_date"],
+      "clarification_conditions": [
+        "Request Consumer / CA number and billing dispute duration."
+      ]
+    },
+    {
+      "id": "cat_public_street_lighting",
+      "domain_id": "domain_public_infrastructure",
+      "display_name": "Streetlight & Public Lighting Failures",
+      "description": "Non-working streetlights, dark roads, broken lamp posts, or public lighting outages.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_electricity",
+      "pdf_template": "generic",
+      "statute_categories": ["civic_electricity", "general_legal_grievance"],
+      "issue_types": [
+        {
+          "id": "issue_streetlight_failure",
+          "display_name": "Non-Functional Streetlights / Dark Street",
+          "description": "Streetlights or public lamp posts not lighting up at night.",
+          "sub_issues": ["bulb_fixture_dead", "timer_feeder_off"],
+          "weighted_keywords": {
+            "street light": 7,
+            "street lights": 7,
+            "streetlight": 7,
+            "streetlights": 7,
+            "lamp post": 6,
+            "public lighting": 6,
+            "स्ट्रीट लाइट": 7
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "street light": 7,
+        "street lights": 7,
+        "streetlight": 7,
+        "streetlights": 7,
+        "lamp post": 6,
+        "public lighting": 6,
+        "स्ट्रीट लाइट": 7
+      },
+      "semantic_examples": [
+        "Streetlights have not worked for several days."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["incident_date"],
+      "clarification_conditions": [
+        "Streetlights may be maintained by the Municipality/ULB Electrical Wing or local DISCOM; surface candidate authorities when local ownership is unspecified."
+      ]
+    },
+    {
+      "id": "cat_road_maintenance",
+      "domain_id": "domain_roads_transport",
+      "display_name": "Road Potholes, Carriageway Damage & Highways",
+      "description": "Broken roads, dangerous potholes, caved-in streets, or damaged state/national highways.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_general_legal",
+      "pdf_template": "generic",
+      "statute_categories": ["general_legal_grievance"],
+      "issue_types": [
+        {
+          "id": "issue_potholes_damaged_road",
+          "display_name": "Potholes & Damaged Road Surface",
+          "description": "Deep potholes or broken asphalt on municipal lanes, PWD roads, or highways.",
+          "sub_issues": ["municipal_lane_potholes", "state_highway_damage", "national_highway_damage"],
+          "weighted_keywords": {
+            "pothole": 7,
+            "potholes": 7,
+            "road": 5,
+            "damaged asphalt": 6,
+            "highway": 5,
+            "sadak": 6,
+            "सड़क": 6,
+            "गड्ढे": 6
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "pothole": 7,
+        "potholes": 7,
+        "road": 5,
+        "roads": 5,
+        "damaged asphalt": 6,
+        "highway": 5,
+        "national highway": 6,
+        "state highway": 6,
+        "pwd road": 6,
+        "sadak": 6,
+        "सड़क": 6,
+        "गड्ढे": 6
+      },
+      "semantic_examples": [
+        "There are large potholes on our road.",
+        "The state highway outside town is severely damaged."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["road_type", "incident_date"],
+      "clarification_conditions": [
+        "Clarify whether the road is a municipal street/lane, State PWD road, or National Highway when ownership hints are missing."
+      ]
+    },
+    {
+      "id": "cat_public_health_services",
+      "domain_id": "domain_public_health",
+      "display_name": "Public Hospital Service Denial & PM-JAY Grievances",
+      "description": "Government/public hospital refusal of basic care, Ayushman Bharat PM-JAY cashless denial, or overcharging.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_health_pmjay",
+      "pdf_template": "pmjay_cgrms",
+      "statute_categories": ["health_pmjay_hospital", "consumer_dispute"],
+      "issue_types": [
+        {
+          "id": "issue_public_hospital_refusal",
+          "display_name": "Public Hospital Refusing Basic Care / Doctors Absent",
+          "description": "Government hospital, PHC, or CHC refusing treatment or essential diagnostics.",
+          "sub_issues": ["emergency_care_refusal", "staff_absence_drug_shortage"],
+          "weighted_keywords": {
+            "public hospital": 7,
+            "government hospital": 7,
+            "hospital": 5,
+            "doctor": 4,
+            "treatment": 4,
+            "अस्पताल": 5
+          }
+        },
+        {
+          "id": "issue_pmjay_cashless_denial",
+          "display_name": "Ayushman Bharat PM-JAY Cashless Denial / Overcharge",
+          "description": "Empanelled hospital demanding cash despite valid PM-JAY card.",
+          "sub_issues": ["cashless_refused", "illegal_co_pay"],
+          "weighted_keywords": {
+            "ayushman": 7,
+            "pmjay": 7,
+            "pm-jay": 7,
+            "cashless": 6,
+            "14555": 6,
+            "आयुष्मान": 7
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "ayushman": 7,
+        "pmjay": 7,
+        "pm-jay": 7,
+        "public hospital": 6,
+        "government hospital": 6,
+        "hospital": 5,
+        "doctor": 4,
+        "treatment": 4,
+        "cashless": 5,
+        "medical bill": 4,
+        "overcharged": 4,
+        "surgery": 3,
+        "14555": 6,
+        "अस्पताल": 5,
+        "डॉक्टर": 4,
+        "ஆஸ்பத்திரி": 5,
+        "ఆసుపత్రి": 5
+      },
+      "semantic_examples": [
+        "The public hospital is refusing to provide basic services.",
+        "Empanelled hospital denied cashless Ayushman Bharat PM-JAY treatment."
+      ],
+      "required_fields": ["complainant_name", "location", "hospital_name", "duration"],
+      "optional_fields": ["pmjay_id", "amount", "incident_date"],
+      "clarification_conditions": [
+        "Distinguish Ayushman Bharat PM-JAY cashless claims (NHA CGRMS) from general public hospital administration complaints (CMO / State Health Dept)."
+      ]
+    },
+    {
+      "id": "cat_consumer_dispute",
+      "domain_id": "domain_consumer",
+      "display_name": "Consumer Dispute (Defective Goods, Warranty & Refunds)",
+      "description": "Defective goods, refused warranties, undelivered orders, and consumer service deficiencies.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_consumer",
+      "pdf_template": "consumer_edaakhil",
+      "statute_categories": ["consumer_dispute"],
+      "issue_types": [
+        {
+          "id": "issue_defective_product_refund",
+          "display_name": "Defective Product / Refused Warranty or Refund",
+          "description": "E-commerce or retail seller refusing replacement/refund for faulty product.",
+          "sub_issues": ["warranty_denied", "undelivered_order"],
+          "weighted_keywords": {
+            "defective": 6,
+            "warranty": 6,
+            "refund": 5,
+            "product": 5,
+            "ecommerce": 5,
+            "amazon": 5,
+            "flipkart": 5,
+            "सामान": 4,
+            "रिफंड": 4,
+            "वारंटी": 5
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "refund": 4,
+        "defective": 5,
+        "product": 5,
+        "order": 3,
+        "warranty": 5,
+        "delivery": 3,
+        "ecommerce": 5,
+        "amazon": 5,
+        "flipkart": 5,
+        "overcharge": 3,
+        "insurance": 4,
+        "सामान": 4,
+        "रिफंड": 4,
+        "वारंटी": 5,
+        "కన్స్యూమర్": 5,
+        "వాపసు": 4,
+        "వారంటీ": 5,
+        "পণ্য": 5,
+        "ফেরত": 4,
+        "ওয়ারেন্টি": 5,
+        "ক্রেতা": 5,
+        "ग्राहक": 5,
+        "நுகர்வோர்": 5,
+        "ಗ್ರಾಹಕ": 5
+      },
+      "semantic_examples": [
+        "Amazon delivered a defective product and company refused warranty refund."
+      ],
+      "required_fields": ["complainant_name", "company_name", "incident_date", "amount"],
+      "optional_fields": ["location", "order_id"],
+      "clarification_conditions": [
+        "Request seller/company name, order/purchase date, and disputed amount."
+      ]
+    },
+    {
+      "id": "cat_banking_upi",
+      "domain_id": "domain_banking_cyber",
+      "display_name": "Failed Banking / UPI Transaction & RBI Ombudsman",
+      "description": "Failed UPI transfers not reversed, unauthorized bank charges, and complaints unresolved for 30+ days.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_rbi_banking",
+      "pdf_template": "rbi_ombudsman",
+      "statute_categories": ["banking_upi_rbi"],
+      "issue_types": [
+        {
+          "id": "issue_failed_upi_reversal",
+          "display_name": "Failed UPI Debit / Non-Reversal / Bank Charge",
+          "description": "Money debited on failed transaction without auto-reversal or 30-day resolution.",
+          "sub_issues": ["failed_upi", "unauthorized_fee", "account_freeze"],
+          "weighted_keywords": {
+            "bank": 4,
+            "rbi": 6,
+            "ombudsman": 6,
+            "utr": 5,
+            "failed transaction": 6,
+            "emi": 5,
+            "loan": 4,
+            "nbfc": 5,
+            "atm": 4,
+            "account freeze": 5
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "bank": 4,
+        "upi": 4,
+        "utr": 5,
+        "emi": 5,
+        "loan": 4,
+        "nbfc": 5,
+        "rbi": 6,
+        "ombudsman": 6,
+        "atm": 4,
+        "deducted": 4,
+        "failed transaction": 6,
+        "charge": 2,
+        "penalty": 3,
+        "account freeze": 5,
+        "credit card": 4
+      },
+      "semantic_examples": [
+        "Failed UPI transaction at SBI UTR 429817263544 and 35 days passed without RBI Ombudsman resolution."
+      ],
+      "required_fields": ["complainant_name", "bank_name", "utr_number", "amount", "incident_date"],
+      "optional_fields": ["first_complaint_date", "location"],
+      "clarification_conditions": [
+        "Disambiguate UPI failure (RBI Banking Ombudsman) vs phishing/scam (Cyber Crime 1930) when only generic 'UPI money deducted' is reported."
+      ]
+    },
+    {
+      "id": "cat_cyber_fraud",
+      "domain_id": "domain_banking_cyber",
+      "display_name": "Cyber Crime & Phishing / OTP Financial Fraud",
+      "description": "Online financial fraud, fake KYC calls, OTP phishing links, APK scams, and digital extortion.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_cyber_crime",
+      "pdf_template": "cyber_1930",
+      "statute_categories": ["cyber_scam_1930"],
+      "issue_types": [
+        {
+          "id": "issue_online_payment_scam",
+          "display_name": "Phishing / Fake KYC / Unauthorized Cyber Fraud",
+          "description": "Victim tricked via fake link, OTP sharing, or impersonation.",
+          "sub_issues": ["kyc_phishing", "upi_collect_scam", "apk_malware"],
+          "weighted_keywords": {
+            "scam": 6,
+            "fraud": 6,
+            "phishing": 6,
+            "otp": 5,
+            "cyber": 6,
+            "1930": 6,
+            "fake link": 6,
+            "stolen": 5,
+            "thagi": 6
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "scam": 6,
+        "fraud": 6,
+        "phishing": 6,
+        "hacked": 6,
+        "otp": 5,
+        "cyber": 6,
+        "1930": 6,
+        "fake link": 6,
+        "apk": 5,
+        "impersonation": 5,
+        "cheated": 5,
+        "stolen": 5,
+        "kyc": 4,
+        "thagi": 6,
+        "dhokha": 5,
+        "upi fraud": 7
+      },
+      "semantic_examples": [
+        "Fake KYC agent called me, sent phishing OTP link and stole Rs 18,500 cyber fraud scam 1930."
+      ],
+      "required_fields": ["complainant_name", "fraud_type", "amount", "incident_date"],
+      "optional_fields": ["utr_number", "suspect_details", "location"],
+      "clarification_conditions": [
+        "Prioritize urgent Helpline 1930 alert and UTR/suspect details."
+      ]
+    },
+    {
+      "id": "cat_social_welfare_pension",
+      "domain_id": "domain_civic_admin",
+      "display_name": "Social Welfare Pension & DBT Installment Delay",
+      "description": "Widow, old-age, and disability pension stoppages, e-KYC issues, and NSAP DBT delays.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_social_welfare",
+      "pdf_template": "pension_welfare",
+      "statute_categories": ["pension_welfare"],
+      "issue_types": [
+        {
+          "id": "issue_pension_stoppage",
+          "display_name": "Pension Arrears / DBT Stopped",
+          "description": "Widow, old-age, or disability pension unpaid despite eligibility.",
+          "sub_issues": ["widow_pension", "old_age_pension", "disability_pension"],
+          "weighted_keywords": {
+            "pension": 6,
+            "widow": 5,
+            "vidhwa": 5,
+            "nsap": 5,
+            "पेंशन": 6,
+            "विधवा": 5,
+            "పెన్షన్": 6,
+            "ஓய்வூதியம்": 6
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "pension": 5,
+        "widow": 5,
+        "vidhwa": 5,
+        "old age": 5,
+        "bridha": 5,
+        "viklang": 5,
+        "disability": 4,
+        "nsap": 5,
+        "ekyc": 3,
+        "dbt": 3,
+        "installment": 3,
+        "पेंशन": 5,
+        "विधवा": 5,
+        "वृद्धा": 5,
+        "विकलांग": 5,
+        "पेन्शन": 5,
+        "निवृत्तीवेतन": 5,
+        "বয়স্ক ভাতা": 5,
+        "পেনশন": 5,
+        "বিধবা ভাতা": 5,
+        "పెన్షన్": 5,
+        "పింఛను": 5,
+        "వితంతు పెన్షన్": 5,
+        "ஓய்வூதியம்": 5,
+        "ಪಿಂಚಣಿ": 5
+      },
+      "semantic_examples": [
+        "Meri vidhwa pension 5 months se band hai Ward 14 Patna se."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["pension_id", "amount"],
+      "clarification_conditions": [
+        "Clarify Gram Panchayat / Block vs Urban ULB Social Welfare office via location."
+      ]
+    },
+    {
+      "id": "cat_pds_ration",
+      "domain_id": "domain_civic_admin",
+      "display_name": "PDS Ration Card & Fair Price Shop Irregularity",
+      "description": "Ration denial by FPS dealer, under-weighing, overcharging, or NFSA card exclusion.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_pds_ration",
+      "pdf_template": "nfsa_pds",
+      "statute_categories": ["pds_ration_nfsa"],
+      "issue_types": [
+        {
+          "id": "issue_fps_ration_denial",
+          "display_name": "Ration Denial / Dealer Irregularity",
+          "description": "Fair price shop dealer refusing NFSA foodgrains or overcharging.",
+          "sub_issues": ["denial_of_grain", "epos_biometric_issue"],
+          "weighted_keywords": {
+            "ration": 6,
+            "pds": 6,
+            "dealer": 4,
+            "kotedar": 6,
+            "nfsa": 6,
+            "anaj": 5,
+            "राशन": 6
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "ration": 6,
+        "pds": 6,
+        "dealer": 4,
+        "kotedar": 6,
+        "nfsa": 6,
+        "aay": 4,
+        "phh": 5,
+        "wheat": 4,
+        "rice": 4,
+        "anaj": 5,
+        "epos": 5,
+        "fair price shop": 6,
+        "राशन": 6,
+        "कोटेदार": 6
+      },
+      "semantic_examples": [
+        "Hamara ration card dealer kotedar 2 months se anaj nahi de raha NFSA PHH."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["ration_card_no", "dealer_name"],
+      "clarification_conditions": []
+    },
+    {
+      "id": "cat_mgnrega_labour",
+      "domain_id": "domain_civic_admin",
+      "display_name": "MGNREGA Unpaid Wages & Rural Employment",
+      "description": "Pending MGNREGA daily wages past 15 days, job card issues, or worksite wage disputes.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_mgnrega_labour",
+      "pdf_template": "mgnrega_labour",
+      "statute_categories": ["mgnrega_labour_wages"],
+      "issue_types": [
+        {
+          "id": "issue_mgnrega_unpaid_wages",
+          "display_name": "MGNREGA Wage Delay / Compensation",
+          "description": "Unpaid rural employment guarantee wages beyond 15-day statutory window.",
+          "sub_issues": ["muster_roll_delay", "job_card_withheld"],
+          "weighted_keywords": {
+            "mgnrega": 7,
+            "manrega": 7,
+            "nrega": 7,
+            "job card": 6,
+            "majdoori": 6,
+            "unpaid wages": 6
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "mgnrega": 7,
+        "manrega": 7,
+        "nrega": 7,
+        "job card": 6,
+        "majdoori": 6,
+        "mazdoor": 5,
+        "wages": 5,
+        "unpaid": 4,
+        "muster roll": 6,
+        "worksite": 5
+      },
+      "semantic_examples": [
+        "MGNREGA job card unpaid wages for 22 days work under Gram Panchayat."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["job_card_no", "days_worked", "amount"],
+      "clarification_conditions": []
+    },
+    {
+      "id": "cat_rtps_certificates",
+      "domain_id": "domain_civic_admin",
+      "display_name": "e-District / RTPS Certificate & Land Mutation Delays",
+      "description": "Delayed caste, income, domicile/residence certificates, or dakhil-kharij land mutation past SLA.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_edistrict_rtps",
+      "pdf_template": "rtps_appeal",
+      "statute_categories": ["edistrict_rtps_delay"],
+      "issue_types": [
+        {
+          "id": "issue_certificate_mutation_delay",
+          "display_name": "Certificate / Mutation Delay under RTPS",
+          "description": "Notified public service application stuck beyond state SLA.",
+          "sub_issues": ["caste_income_domicile_delay", "land_mutation_delay"],
+          "weighted_keywords": {
+            "certificate": 6,
+            "caste": 6,
+            "domicile": 6,
+            "residence certificate": 6,
+            "mutation": 6,
+            "dakhil kharij": 6,
+            "e-district": 6,
+            "edistrict": 6,
+            "rtps": 6,
+            "tehsildar": 6
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "certificate": 5,
+        "caste": 6,
+        "income": 4,
+        "domicile": 6,
+        "residence certificate": 6,
+        "mutation": 6,
+        "dakhil kharij": 6,
+        "e-district": 6,
+        "edistrict": 6,
+        "rtps": 6,
+        "tehsildar": 6,
+        "acknowledgement": 4,
+        "jati": 5,
+        "niwas": 5
+      },
+      "semantic_examples": [
+        "My caste certificate application under State RTPS e-District is pending past 45 days."
+      ],
+      "required_fields": ["complainant_name", "location", "certificate_type", "duration"],
+      "optional_fields": ["application_no"],
+      "clarification_conditions": []
+    },
+    {
+      "id": "cat_rti_transparency",
+      "domain_id": "domain_civic_admin",
+      "display_name": "RTI Application & Official Action-Taken Records",
+      "description": "Right to Information Section 6(1) requests to Public Information Officer (PIO).",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_rti_general",
+      "pdf_template": "rti_form_a",
+      "statute_categories": ["rti_transparency"],
+      "issue_types": [
+        {
+          "id": "issue_rti_form_a",
+          "display_name": "RTI Information Request (Form-A)",
+          "description": "Formal request for official files, inspection, or action-taken reports.",
+          "sub_issues": ["file_status_rti", "certified_copies_rti"],
+          "weighted_keywords": {
+            "rti": 6,
+            "right to information": 7,
+            "public information officer": 6,
+            "pio": 5
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "rti": 6,
+        "right to information": 7,
+        "public information officer": 6,
+        "pio": 5,
+        "action taken": 5,
+        "official record": 5,
+        "certified copy": 5,
+        "file status": 4,
+        "transparency": 4
+      },
+      "semantic_examples": [
+        "I want to file an RTI right to information application to the PIO for official record."
+      ],
+      "required_fields": ["complainant_name", "target_authority", "location"],
+      "optional_fields": ["duration"],
+      "clarification_conditions": []
+    },
+    {
+      "id": "cat_police_fir",
+      "domain_id": "domain_civic_admin",
+      "display_name": "Police Station Refusal to Register FIR (BNSS Sec 173)",
+      "description": "Thana/SHO refusal to register FIR for cognizable offence requiring escalation to SP u/s 173(4) BNSS.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_police_fir",
+      "pdf_template": "police_bnss_173",
+      "statute_categories": ["police_fir_refusal"],
+      "issue_types": [
+        {
+          "id": "issue_fir_refusal",
+          "display_name": "Police Refusal to Register Cognizable FIR",
+          "description": "Application to SP u/s 173(4) BNSS upon station house refusal.",
+          "sub_issues": ["theft_fir_refusal", "assault_threat_fir_refusal"],
+          "weighted_keywords": {
+            "fir": 6,
+            "police": 5,
+            "police station": 6,
+            "thana": 6,
+            "sho": 6,
+            "bnss": 6,
+            "173": 5
+          }
+        }
+      ],
+      "weighted_keywords": {
+        "fir": 6,
+        "police": 5,
+        "police station": 6,
+        "thana": 6,
+        "sho": 6,
+        "refused": 3,
+        "daroga": 5,
+        "173": 5,
+        "bnss": 6,
+        "complaint not taken": 6
+      },
+      "semantic_examples": [
+        "Kotwali police station thana SHO refused to register my FIR under BNSS 173."
+      ],
+      "required_fields": ["complainant_name", "police_station", "location", "refusal_date"],
+      "optional_fields": ["accused_details"],
+      "clarification_conditions": []
+    },
+    {
+      "id": "cat_general_legal",
+      "domain_id": "domain_general_legal",
+      "display_name": "General Legal, Tenancy, Employment, Property & Statutory Petitions",
+      "description": "Any legal, civil, tenancy, private employment, property, cheque bounce u/s 138, builder/RERA, or other statutory matter.",
+      "parent_category_id": null,
+      "legacy_department_id": "dept_general_legal",
+      "pdf_template": "generic",
+      "statute_categories": ["general_legal_grievance"],
+      "issue_types": [
+        {
+          "id": "issue_general_legal_dispute",
+          "display_name": "General Civic or Statutory Legal Grievance",
+          "description": "Fallback structured legal petition when no specialized domain applies.",
+          "sub_issues": ["tenancy_deposit", "private_salary", "cheque_bounce_138", "property_encroachment"],
+          "weighted_keywords": {}
+        }
+      ],
+      "weighted_keywords": {},
+      "semantic_examples": [
+        "My landlord is refusing to return my Rs 45,000 security deposit.",
+        "My business partner's cheque of Rs 2,50,000 bounced yesterday."
+      ],
+      "required_fields": ["complainant_name", "location", "duration"],
+      "optional_fields": ["amount", "opposite_party", "incident_date"],
+      "clarification_conditions": [
+        "Use only when complaint clearly falls outside specialized domains or after clarification confirms general civic/legal scope."
+      ]
+    }
+  ]
+}
