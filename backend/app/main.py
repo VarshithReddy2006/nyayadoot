@@ -43,8 +43,10 @@ from .extractor import (
     synthesize_speech_bytes,
     transcribe_audio_bytes,
 )
+from .authorities import AUTHORITIES, get_authorities_for_category, list_authorities
 from .kb import DEPARTMENTS, STATUTES
 from .pdf_gen import build_petition_pdf
+from .taxonomy import CATEGORIES, DOMAINS, TAXONOMY_VERSION
 
 app = FastAPI(title="NyayaDoot API", version="0.4.0")
 
@@ -139,6 +141,8 @@ class AnalyzeRequest(BaseModel):
     location: str | None = None
     duration: str | None = None
     selected_department_id: str | None = None
+    selected_category_id: str | None = None
+    selected_authority_id: str | None = None
     field_values: dict[str, str] | None = None
     skipClarify: bool = False
     wispr_flow_mode: bool = Field(
@@ -187,6 +191,15 @@ class PdfRequest(BaseModel):
     details: dict[str, Any] = Field(default_factory=dict)
     attachments: list[str] = Field(default_factory=list)
     urgent_banner: dict[str, Any] | None = None
+    complaint_domain: str | None = None
+    complaint_category: str | None = None
+    complaint_issue_type: str | None = None
+    jurisdiction: dict[str, Any] | None = None
+    authority_resolution: dict[str, Any] | None = None
+    verification_status: str | None = None
+    portal_url: str | None = None
+    submission_instructions: list[str] = Field(default_factory=list)
+    draft_disclaimer: str | None = None
 
 
 @app.get("/api/health")
@@ -212,6 +225,10 @@ def health() -> dict[str, Any]:
         ),
         "departments_loaded": len(DEPARTMENTS),
         "statutes_loaded": len(STATUTES),
+        "taxonomy_version": TAXONOMY_VERSION,
+        "taxonomy_domains_loaded": len(DOMAINS),
+        "taxonomy_categories_loaded": len(CATEGORIES),
+        "authorities_loaded": len(AUTHORITIES),
         "wispr_flow_compatible": True,
         "wispr_flow_note": (
             "NyayaDoot accepts pre-transcribed text from Wispr Flow dictation via "
@@ -238,6 +255,22 @@ def languages() -> list[dict[str, str]]:
 @app.get("/api/departments")
 def departments() -> list[dict[str, Any]]:
     return DEPARTMENTS
+
+
+@app.get("/api/taxonomy")
+def taxonomy() -> dict[str, Any]:
+    return {
+        "version": TAXONOMY_VERSION,
+        "domains": DOMAINS,
+        "categories": CATEGORIES,
+    }
+
+
+@app.get("/api/authorities")
+def authorities(category_id: str | None = None) -> list[dict[str, Any]]:
+    if category_id:
+        return get_authorities_for_category(category_id)
+    return list_authorities()
 
 
 @app.get("/api/presets")
@@ -274,6 +307,8 @@ def analyze(req: AnalyzeRequest) -> dict[str, Any]:
         selected_department_id=req.selected_department_id,
         field_values=req.field_values,
         skip_clarify=req.skipClarify,
+        selected_category_id=req.selected_category_id,
+        selected_authority_id=req.selected_authority_id,
     )
     if req.wispr_flow_mode:
         result["wispr_flow_mode"] = True
@@ -292,6 +327,8 @@ async def agent_turn(request: Request) -> dict[str, Any]:
     history: list[dict[str, Any]] = []
     known_facts: dict[str, str] = {}
     selected_department_id: str | None = None
+    selected_category_id: str | None = None
+    selected_authority_id: str | None = None
     force_draft = False
     wispr_flow_mode = False
 
@@ -308,6 +345,10 @@ async def agent_turn(request: Request) -> dict[str, Any]:
             known_facts = _parse_json_field(payload.get("known_facts"), dict, {})
             sel = payload.get("selected_department_id")
             selected_department_id = str(sel).strip() if sel else None
+            sel_cat = payload.get("selected_category_id")
+            selected_category_id = str(sel_cat).strip() if sel_cat else None
+            sel_auth = payload.get("selected_authority_id")
+            selected_authority_id = str(sel_auth).strip() if sel_auth else None
             force_draft = _parse_bool_flag(payload.get("force_draft"))
             wispr_flow_mode = _parse_bool_flag(payload.get("wispr_flow_mode"))
     else:
@@ -324,6 +365,10 @@ async def agent_turn(request: Request) -> dict[str, Any]:
         known_facts = _parse_json_field(form.get("known_facts"), dict, {})
         sel = form.get("selected_department_id")
         selected_department_id = str(sel).strip() if sel else None
+        sel_cat = form.get("selected_category_id")
+        selected_category_id = str(sel_cat).strip() if sel_cat else None
+        sel_auth = form.get("selected_authority_id")
+        selected_authority_id = str(sel_auth).strip() if sel_auth else None
         force_draft = _parse_bool_flag(form.get("force_draft"))
         wispr_flow_mode = _parse_bool_flag(form.get("wispr_flow_mode"))
 
@@ -338,6 +383,8 @@ async def agent_turn(request: Request) -> dict[str, Any]:
         selected_department_id=selected_department_id,
         force_draft=force_draft,
         wispr_flow_mode=wispr_flow_mode,
+        selected_category_id=selected_category_id,
+        selected_authority_id=selected_authority_id,
     )
 
 

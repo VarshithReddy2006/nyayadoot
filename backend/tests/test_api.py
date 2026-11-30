@@ -561,3 +561,528 @@ def test_name_filler_stripping_and_ward_name_extraction(
     )
     assert res.status_code == 200
     assert res.json()["known_facts"]["complainant_name"] == "Mukesh"
+
+
+@pytest.mark.parametrize(
+    "sample_text",
+    [
+        "Electricity shortage in Ward No. 14 for 4 days",
+        "No power in Ward 14 Kukatpally since yesterday",
+        "Hamare Ward 14 mein bijli kat rahi hai aur light nahi aa rahi",
+        "Power cut and voltage problem in Banjara Hills Ward",
+    ],
+)
+def test_electricity_shortage_and_ward_queries_do_not_bias_to_water(
+    client: Any,
+    sample_text: str,
+) -> None:
+    res = client.post("/api/analyze", json={"text": sample_text, "language": "auto"})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["department"]["id"] == "dept_electricity"
+
+
+def test_vague_ward_opening_does_not_default_to_water(client: Any) -> None:
+    res = client.post(
+        "/api/agent/turn",
+        json={"text": "Mere Ward 14 mein dikkat hai, complaint lodge karna hai", "language": "auto", "history": [], "known_facts": {}},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["department"] is None
+    assert data["ready_to_draft"] is False
+
+
+def test_general_legal_complaint_routing_zero_key_and_sarvam_custom_routing(
+    client: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Zero-key fallback for a general tenancy / security deposit legal complaint
+    res_local = client.post(
+        "/api/analyze",
+        json={
+            "text": "My landlord Ramesh is refusing to return my ₹40,000 house security deposit in Bengaluru after vacating the flat.",
+            "language": "auto",
+            "skipClarify": True,
+        },
+    )
+    assert res_local.status_code == 200
+    local_data = res_local.json()
+    assert local_data["department"]["id"] == "dept_general_legal"
+    assert local_data["formal_complaint"]["template"] == "generic"
+    assert local_data["portal_kit"]["helpline"]["number"] == "15100"
+
+    # 2. Sarvam dynamic custom_routing for an arbitrary legal issue (Cheque Bounce u/s 138 NI Act)
+    monkeypatch.setenv("SARVAM_API_KEY", "fake-sarvam-key")
+
+    class _FakeResp:
+        def __init__(self, body: dict[str, Any]) -> None:
+            self._raw = json.dumps(body).encode("utf-8")
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self) -> "_FakeResp":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+    def _fake_urlopen(req: Any, timeout: int = 15) -> _FakeResp:
+        if req.full_url.endswith("/text-lid"):
+            return _FakeResp({"language_code": "en-IN", "script_code": "Latn"})
+        if req.full_url.endswith("/v1/chat/completions"):
+            return _FakeResp(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "detected_language": "en-IN",
+                                        "user_transcript_local": "My business partner gave me a cheque of ₹2,50,000 which bounced yesterday.",
+                                        "user_transcript_en": "My business partner gave me a cheque of ₹2,50,000 which bounced yesterday.",
+                                        "department_id": "dept_general_legal",
+                                        "confidence": 0.94,
+                                        "needs_disambiguation": False,
+                                        "alternate_department_ids": [],
+                                        "custom_routing": {
+                                            "authority_name": "Judicial Magistrate First Class (NI Act Sec. 138) / Legal Notice",
+                                            "addressee_title": "To the Drawer / Concerned Judicial Magistrate Court",
+                                            "portal_name": "e-Courts / NALSA Legal Services",
+                                            "portal_url": "https://ecourts.gov.in/",
+                                            "escalation_authority": "District & Sessions Court / DLSA",
+                                            "helpline_number": "15100",
+                                            "helpline_label": "NALSA Legal Aid Helpline",
+                                            "sla_days": 30,
+                                            "attachments": [
+                                                "Original dishonoured cheque & Bank Return Memo",
+                                                "Copy of statutory 15-day Demand Notice under Section 138 NI Act",
+                                            ],
+                                            "applicable_laws": [
+                                                {
+                                                    "act": "Negotiable Instruments Act, 1881",
+                                                    "section": "Section 138 & Section 142",
+                                                    "summary": "Dishonour of cheque for insufficiency of funds requires a written demand notice within 30 days of bank memo.",
+                                                    "verified_source": "India Code",
+                                                }
+                                            ],
+                                        },
+                                        "extracted_fields": {
+                                            "complainant_name": "Anil Sharma",
+                                            "amount": "₹2,50,000",
+                                            "opposite_party": "Business Partner",
+                                        },
+                                        "reply_local": "I understand. Under Section 138 of the NI Act, you must send a demand notice within 30 days.",
+                                        "reply_en": "I understand. Under Section 138 of the NI Act, you must send a demand notice within 30 days.",
+                                        "ready_to_draft": True,
+                                        "plain_summary": "Cheque dishonour complaint for ₹2,50,000 under Section 138 NI Act.",
+                                        "english_summary": "Cheque dishonour complaint for ₹2,50,000 under Section 138 NI Act.",
+                                        "formal_subject": "Statutory Legal Notice & Complaint u/s 138 of the Negotiable Instruments Act, 1881",
+                                        "formal_narrative": "I, Anil Sharma, received a cheque for Rs. 2,50,000 which was dishonoured upon presentation.",
+                                        "formal_relief": "Direct immediate payment of Rs. 2,50,000 within 15 days under Section 138 NI Act, failing which prosecution shall be initiated.",
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                }
+            )
+        raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+    monkeypatch.setattr(extractor.urllib.request, "urlopen", _fake_urlopen)
+
+    res_llm = client.post(
+        "/api/agent/turn",
+        json={
+            "text": "My name is Anil Sharma. My business partner gave me a cheque of ₹2,50,000 which bounced yesterday.",
+            "language": "auto",
+            "history": [],
+            "known_facts": {},
+        },
+    )
+    assert res_llm.status_code == 200
+    d = res_llm.json()
+    assert d["ready_to_draft"] is True
+    assert d["department"]["id"] == "dept_general_legal"
+    assert "138" in d["department"]["name"]
+    assert d["portal_kit"]["portal_url"] == "https://ecourts.gov.in/"
+    assert d["verified_statutes"][0]["act"] == "Negotiable Instruments Act, 1881"
+    assert "Section 138" in d["formal_complaint"]["relief_sought"]
+
+    pdf_res = client.post(
+        "/api/generate-pdf",
+        json={
+            "pdf_template": d["formal_complaint"]["template"],
+            "addressee": d["formal_complaint"]["addressee"],
+            "department_name": d["formal_complaint"]["department_name"],
+            "portal": d["portal_kit"]["target_portal"],
+            "complainant_name": "Anil Sharma",
+            "location": "Delhi",
+            "duration": "1 day",
+            "amount": "₹2,50,000",
+            "subject": d["formal_complaint"]["subject"],
+            "narrative": d["formal_complaint"]["statement_of_facts"],
+            "relief_sought": d["formal_complaint"]["relief_sought"],
+            "escalation_authority": d["department"]["escalation_authority"],
+            "statutes": d["verified_statutes"],
+            "details": d["formal_complaint"]["details"],
+            "attachments": d["formal_complaint"]["attachments"],
+        },
+    )
+    assert pdf_res.status_code == 200
+    assert pdf_res.content.startswith(b"%PDF-")
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 Regression Tests: Keyword Collision Fixes & Session Isolation
+# ---------------------------------------------------------------------------
+
+
+def test_kb_token_boundary_prevents_water_compound_and_noisy_collisions() -> None:
+    from backend.app.kb import _term_matches, rank_departments
+
+    # Single-word ASCII tokens > 4 chars must use token boundaries (water != rainwater/waterlogging)
+    assert _term_matches("water", "there is stagnant rainwater outside my house.") is False
+    assert _term_matches("water", "heavy waterlogging outside our gate") is False
+    assert _term_matches("water", "there is no water supply in my locality.") is True
+    assert _term_matches("water supply", "rainwater supply is blocked") is False
+    assert _term_matches("water supply", "there is no water supply in my locality.") is True
+
+    # Non-ASCII multilingual terms must still match cleanly
+    assert _term_matches("पानी", "मेरे घर में पानी नहीं आ रहा है") is True
+    assert _term_matches("தண்ணீர்", "குழாயில் தண்ணீர் வரவில்லை") is True
+
+    # Noisy generic keywords ('residence', 'service', 'company') must not cause false routing
+    dirty_water_ranked = rank_departments("Dirty water accumulating outside a residence.", top_k=3)
+    assert dirty_water_ranked[0]["department"]["id"] == "dept_municipal_water"
+    assert dirty_water_ranked[0]["score"] == 3
+    assert all(r["department"]["id"] != "dept_edistrict_rtps" or r["score"] == 0 for r in dirty_water_ranked)
+
+    rainwater_ranked = rank_departments("There is stagnant rainwater outside my house.", top_k=3)
+    assert all(r["score"] == 0 for r in rainwater_ranked)
+
+    generic_elec = rank_departments("The electricity company cut power and civic service is stopped.", top_k=3)
+    assert generic_elec[0]["department"]["id"] == "dept_electricity"
+    assert all(r["department"]["id"] != "dept_consumer" or r["score"] == 0 for r in generic_elec)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_dept_id", "forbidden_dept_ids"),
+    [
+        ("There is no water supply in my locality.", "dept_municipal_water", {"dept_electricity", "dept_edistrict_rtps"}),
+        ("Our electricity has been unavailable since yesterday.", "dept_electricity", {"dept_municipal_water"}),
+        ("There are exposed electrical wires on the road.", "dept_electricity", {"dept_municipal_water"}),
+        ("An electrical pole damaged during a storm.", "dept_electricity", {"dept_municipal_water"}),
+    ],
+)
+def test_audit_regression_target_phrases_analyze(
+    client: Any,
+    text: str,
+    expected_dept_id: str,
+    forbidden_dept_ids: set[str],
+) -> None:
+    res = client.post("/api/analyze", json={"text": text, "language": "auto"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["needs_retry"] is False
+    assert body["department"]["id"] == expected_dept_id
+    assert body["department"]["id"] not in forbidden_dept_ids
+
+
+def test_ambiguous_dirty_water_requests_clarification_instead_of_confident_water(client: Any) -> None:
+    text = "Dirty water accumulating outside a residence."
+    # Analyze path must flag disambiguation with low confidence and both municipal water & general civic candidates
+    res_analyze = client.post("/api/analyze", json={"text": text, "language": "auto"})
+    assert res_analyze.status_code == 200
+    a_body = res_analyze.json()
+    assert a_body["needs_disambiguation"] is True
+    assert a_body["confidence"] < 0.62
+    cand_ids = {c["id"] for c in a_body["candidate_departments"]}
+    assert {"dept_municipal_water", "dept_general_legal"}.issubset(cand_ids)
+
+    # Agent turn path must ask clarification rather than drafting confidently
+    res_turn = client.post("/api/agent/turn", json={"text": text, "language": "auto", "history": [], "known_facts": {}})
+    assert res_turn.status_code == 200
+    t_body = res_turn.json()
+    assert t_body["needs_disambiguation"] is True
+    assert t_body["ready_to_draft"] is False
+    assert t_body["confidence"] < 0.62
+    assert t_body["department"] is None
+
+
+def test_stagnant_rainwater_does_not_misclassify_as_drinking_water_supply(client: Any) -> None:
+    from backend.app.kb import rank_departments
+
+    text = "There is stagnant rainwater outside my house."
+    # KB keyword matcher must score 0 for dept_municipal_water (no false 'water' inside 'rainwater')
+    ranked = rank_departments(text, top_k=3)
+    water_entry = [r for r in ranked if r["department"]["id"] == "dept_municipal_water"]
+    assert not water_entry or water_entry[0]["score"] == 0
+
+    res = client.post("/api/agent/turn", json={"text": text, "language": "auto", "history": [], "known_facts": {}})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["department"]["id"] == "dept_general_legal"
+
+
+def test_llm_reconciliation_prevents_sarvam_water_drift_on_electricity_rainwater_and_ambiguous_water(
+    client: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _mock_drifting_water_llm(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {
+            "detected_language": "en-IN",
+            "user_transcript_local": "Citizen grievance",
+            "user_transcript_en": "Citizen grievance",
+            "department_id": "dept_municipal_water",
+            "confidence": 0.95,
+            "needs_disambiguation": False,
+            "alternate_department_ids": [],
+            "custom_routing": None,
+            "extracted_fields": {},
+            "reply_local": "Matched to Water Supply & Sanitation.",
+            "reply_en": "Matched to Water Supply & Sanitation.",
+            "ready_to_draft": False,
+        }
+
+    monkeypatch.setattr(extractor, "_try_llm_agent_turn", _mock_drifting_water_llm)
+
+    # 1. Exposed electrical wires -> reconciled to dept_electricity (not dept_municipal_water)
+    r_wires = client.post(
+        "/api/agent/turn",
+        json={"text": "There are exposed electrical wires on the road.", "language": "auto", "history": [], "known_facts": {}},
+    )
+    assert r_wires.status_code == 200
+    assert r_wires.json()["department"]["id"] == "dept_electricity"
+
+    # 2. Electrical pole damaged during storm -> reconciled to dept_electricity
+    r_pole = client.post(
+        "/api/agent/turn",
+        json={"text": "An electrical pole damaged during a storm.", "language": "auto", "history": [], "known_facts": {}},
+    )
+    assert r_pole.status_code == 200
+    assert r_pole.json()["department"]["id"] == "dept_electricity"
+
+    # 3. Stagnant rainwater -> reconciled to dept_general_legal
+    r_rain = client.post(
+        "/api/agent/turn",
+        json={"text": "There is stagnant rainwater outside my house.", "language": "auto", "history": [], "known_facts": {}},
+    )
+    assert r_rain.status_code == 200
+    assert r_rain.json()["department"]["id"] == "dept_general_legal"
+
+    # 4. Dirty water accumulating outside a residence -> forced to clarify even when LLM says 0.95
+    r_dirty = client.post(
+        "/api/agent/turn",
+        json={"text": "Dirty water accumulating outside a residence.", "language": "auto", "history": [], "known_facts": {}},
+    )
+    assert r_dirty.status_code == 200
+    dirty_body = r_dirty.json()
+    assert dirty_body["needs_disambiguation"] is True
+    assert dirty_body["confidence"] < 0.62
+    assert dirty_body["department"] is None
+    assert "municipal water" not in dirty_body["reply_local"].lower() or "option" in dirty_body["reply_local"].lower() or "department" in dirty_body["reply_local"].lower()
+
+
+def test_consecutive_isolated_complaints_after_water_do_not_leak_department(client: Any) -> None:
+    # Session 1: Water complaint (with explicit water department lock inside Session 1)
+    water_turn = client.post(
+        "/api/agent/turn",
+        json={
+            "text": "My name is Mukesh from Ward 14. There is no water supply in my locality for 3 days.",
+            "language": "auto",
+            "history": [],
+            "known_facts": {},
+            "selected_department_id": "dept_municipal_water",
+        },
+    )
+    assert water_turn.status_code == 200
+    assert water_turn.json()["department"]["id"] == "dept_municipal_water"
+
+    # Session 2: Electricity complaint in isolated new session (previous lock must NOT persist)
+    elec_turn = client.post(
+        "/api/agent/turn",
+        json={
+            "text": "Our electricity has been unavailable since yesterday.",
+            "language": "auto",
+            "history": [],
+            "known_facts": {},
+            "selected_department_id": None,
+        },
+    )
+    assert elec_turn.status_code == 200
+    elec_body = elec_turn.json()
+    assert elec_body["department"]["id"] == "dept_electricity"
+    assert elec_body["known_facts"].get("complainant_name") != "Mukesh"
+
+    # Session 3: Garbage complaint after water session (note Phase 1 keeps municipal_water garbage keywords,
+    # and verifies no water narrative/facts leak and road/electricity stay separate)
+    garbage_turn = client.post(
+        "/api/agent/turn",
+        json={
+            "text": "Garbage has not been collected for two weeks in Sector 9.",
+            "language": "auto",
+            "history": [],
+            "known_facts": {},
+            "selected_department_id": None,
+        },
+    )
+    assert garbage_turn.status_code == 200
+    garbage_body = garbage_turn.json()
+    assert garbage_body["needs_retry"] is False
+    assert "water supply" not in str(garbage_body["known_facts"]).lower()
+    assert garbage_body["known_facts"].get("complainant_name") != "Mukesh"
+
+    # Session 4: Road complaint after water session must NOT route to dept_municipal_water
+    road_turn = client.post(
+        "/api/agent/turn",
+        json={
+            "text": "The road outside our house has deep potholes and damaged asphalt.",
+            "language": "auto",
+            "history": [],
+            "known_facts": {},
+            "selected_department_id": None,
+        },
+    )
+    assert road_turn.status_code == 200
+    road_body = road_turn.json()
+    assert road_body["needs_retry"] is False
+    assert road_body["department"]["id"] != "dept_municipal_water"
+
+
+def test_quick_demo_preset_switching_and_multi_turn_clarification(client: Any) -> None:
+    presets_res = client.get("/api/presets")
+    assert presets_res.status_code == 200
+    presets = presets_res.json()
+    by_id = {p["id"]: p for p in presets}
+
+    # Preset 1: Widow pension -> dept_social_welfare
+    p1 = client.post(
+        "/api/agent/turn",
+        json={
+            "text": by_id["widow_pension"]["text"],
+            "language": by_id["widow_pension"]["language"],
+            "history": [],
+            "known_facts": {},
+        },
+    )
+    assert p1.status_code == 200
+    assert p1.json()["department"]["id"] == "dept_social_welfare"
+
+    # Switch to Preset 2: Cyber fraud -> dept_cyber_crime, zero Kamla Devi leakage
+    p2 = client.post(
+        "/api/agent/turn",
+        json={
+            "text": by_id["cyber_scam"]["text"],
+            "language": by_id["cyber_scam"]["language"],
+            "history": [],
+            "known_facts": {},
+            "selected_department_id": None,
+        },
+    )
+    assert p2.status_code == 200
+    p2_body = p2.json()
+    assert p2_body["department"]["id"] == "dept_cyber_crime"
+    assert p2_body["known_facts"].get("complainant_name") != "Kamla Devi"
+
+    # Multi-turn complaint clarification within an existing electricity complaint
+    turn1 = client.post(
+        "/api/agent/turn",
+        json={
+            "text": "Our electricity has been unavailable since yesterday.",
+            "language": "auto",
+            "history": [],
+            "known_facts": {},
+        },
+    )
+    assert turn1.status_code == 200
+    t1_body = turn1.json()
+    assert t1_body["department"]["id"] == "dept_electricity"
+    assert t1_body["ready_to_draft"] is False
+
+    turn2 = client.post(
+        "/api/agent/turn",
+        json={
+            "text": "My name is Mukesh",
+            "language": t1_body["detected_language"],
+            "history": [
+                {"role": "user", "text_local": "Our electricity has been unavailable since yesterday."},
+                {
+                    "role": "agent",
+                    "text_local": t1_body["reply_local"],
+                    "nextQuestion": t1_body.get("next_question_local"),
+                },
+            ],
+            "known_facts": t1_body["known_facts"],
+        },
+    )
+    assert turn2.status_code == 200
+    t2_body = turn2.json()
+    assert t2_body["department"]["id"] == "dept_electricity"
+    assert t2_body["known_facts"].get("complainant_name") == "Mukesh"
+
+    turn3 = client.post(
+        "/api/agent/turn",
+        json={
+            "text": "Sector 9 Noida",
+            "language": t2_body["detected_language"],
+            "history": [
+                {"role": "user", "text_local": "Our electricity has been unavailable since yesterday."},
+                {
+                    "role": "agent",
+                    "text_local": t1_body["reply_local"],
+                    "nextQuestion": t1_body.get("next_question_local"),
+                },
+                {"role": "user", "text_local": "My name is Mukesh"},
+                {
+                    "role": "agent",
+                    "text_local": t2_body["reply_local"],
+                    "nextQuestion": t2_body.get("next_question_local"),
+                },
+            ],
+            "known_facts": t2_body["known_facts"],
+        },
+    )
+    assert turn3.status_code == 200
+    t3_body = turn3.json()
+    assert t3_body["department"]["id"] == "dept_electricity"
+    assert t3_body["known_facts"].get("complainant_name") == "Mukesh"
+    assert "Sector 9" in t3_body["known_facts"].get("location", "")
+
+
+def test_sarvam_stt_strips_codec_parameters_from_webm_mime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SARVAM_API_KEY", "test-sarvam-key")
+    captured_bodies: list[bytes] = []
+
+    class _FakeResp:
+        def __init__(self, payload: dict[str, Any]) -> None:
+            self._raw = json.dumps(payload).encode("utf-8")
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self) -> "_FakeResp":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+    def _fake_urlopen(req: Any, timeout: float = 15) -> _FakeResp:
+        captured_bodies.append(req.data)
+        return _FakeResp({"transcript": "Mere ward 14 mein bijli nahi hai", "language_code": "hi-IN"})
+
+    monkeypatch.setattr(extractor.urllib.request, "urlopen", _fake_urlopen)
+    res = extractor.transcribe_audio_bytes(
+        audio_bytes=b"OggS" + b"\x00" * 500,
+        filename="turn.webm",
+        content_type="audio/webm;codecs=opus",
+        language="auto",
+    )
+    assert res["ok"] is True
+    assert res["engine"] == "sarvam"
+    assert len(captured_bodies) == 1
+    assert b"Content-Type: audio/webm\r\n" in captured_bodies[0]
+    assert b"codecs=opus" not in captured_bodies[0]

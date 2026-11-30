@@ -15,10 +15,18 @@ from typing import Any
 
 from .kb import (
     DEPARTMENTS,
+    GENERAL_LEGAL_DEPT,
     get_department_by_id,
     get_verified_statutes,
     rank_departments,
 )
+from .pipeline import (
+    build_submission_instructions,
+    evaluate_phase2_pipeline,
+    prompt_taxonomy_catalog,
+    sync_legacy_department_with_phase2,
+)
+from .taxonomy import TAXONOMY_VERSION, get_category_by_id, legacy_dept_for_category
 
 GOVERNANCE_STT_HINTS = (
     "Indian civic grievance terms: tehsil, block, patwari, Aadhaar, ration, kotedar, "
@@ -228,6 +236,8 @@ FIELD_LABELS: dict[str, str] = {
     "company_name": "Seller / Company / Brand",
     "target_authority": "Public Authority (PIO)",
     "pension_id": "Pension / Beneficiary ID",
+    "opposite_party": "Opposite Party / Respondent",
+    "reference_no": "Reference / Case / Document No.",
 }
 
 FIELD_VOICE_PROMPTS: dict[str, dict[str, str]] = {
@@ -986,9 +996,10 @@ def _call_openai_compat_llm(
 def _call_sarvam_llm(prompt: str, sarvam_key: str) -> dict[str, Any] | None:
     """Call Sarvam AI Chat Completions (sarvam-105b) for Indic language recognition & reasoning."""
     model = os.getenv("SARVAM_MODEL", "").strip() or "sarvam-105b"
-    extra: dict[str, Any] = {"max_tokens": 2048}
+    extra: dict[str, Any] = {"max_tokens": 2400}
     if "105b" in model:
-        extra["reasoning_effort"] = "low"
+        effort = os.getenv("SARVAM_REASONING_EFFORT", "").strip()
+        extra["reasoning_effort"] = effort if effort else None
     return _call_openai_compat_llm(
         url="https://api.sarvam.ai/v1/chat/completions",
         model=model,
@@ -1009,7 +1020,7 @@ def _call_sarvam_llm(prompt: str, sarvam_key: str) -> dict[str, Any] | None:
             {"role": "user", "content": prompt},
         ],
         engine_name="sarvam",
-        timeout=15,
+        timeout=25,
         extra_payload=extra,
     )
 
@@ -1156,6 +1167,8 @@ def _try_llm_extract(
         {
             "id": d["id"],
             "name": d["name"],
+            "short_title": d.get("short_title", d["name"]),
+            "description": d.get("description", ""),
             "category": d["category"],
             "required_fields": [
                 {"key": rf["key"], "label": rf["label"]}
@@ -1163,7 +1176,7 @@ def _try_llm_extract(
                 if not rf.get("optional_for_prompt")
             ],
         }
-        for d in DEPARTMENTS
+        for d in [*DEPARTMENTS, GENERAL_LEGAL_DEPT]
     ]
     supported_list = ", ".join(SUPPORTED_LANGUAGE_CODES)
     lang_instruction = (
@@ -1177,28 +1190,47 @@ def _try_llm_extract(
         if isinstance(v, str) and v.strip()
     }
     prompt = (
-        "You are NyayaDoot, an Indian civic & legal grievance classifier and structured extractor.\n"
-        "Strictly classify the user's spoken grievance into ONE department_id from this verified list ONLY:\n"
-        f"{json.dumps(dept_catalog, ensure_ascii=False)}\n"
+        "You are NyayaDoot, a general-purpose Indian civic & legal grievance classifier and structured extractor.\n"
+        "Classify the user's grievance into ONE department_id from the list below. Use one of the 12 specialized departments when it clearly fits; "
+        "for ANY OTHER legal, civil, criminal, tenancy/landlord, private employment/salary, property/encroachment, cheque bounce, builder/RERA, "
+        "road/pothole, pure stormwater/rainwater accumulation, traffic, tax, education, family, or statutory complaint, use 'dept_general_legal' and fill custom_routing.\n"
+        "Domain boundary rules:\n"
+        "- 'dept_municipal_water' is ONLY for drinking water supply, leaking water pipes, sewage/blocked drains, or garbage/sanitation — NEVER assign exposed electrical wires, damaged electric poles, streetlights, or potholes to 'dept_municipal_water'.\n"
+        "- Exposed electrical wires, damaged electric poles, burnt transformers, streetlights, and power outages belong to 'dept_electricity'.\n"
+        "- Pure stagnant rainwater / stormwater drainage without drinking-water pipe or municipal sewer mention belongs to 'dept_general_legal' (Municipal Stormwater / ULB Engineering).\n"
+        "- If outdoor dirty water or water accumulation is ambiguous (unclear whether leaking supply pipe / blocked municipal sewer vs road/stormwater or neighbour nuisance), set confidence <= 0.56 and populate alternate_department_ids (['dept_municipal_water', 'dept_general_legal']).\n"
+        "Never invent portal URLs, official phone numbers, or unregistered authorities; NyayaDoot resolves authorities and official URLs deterministically.\n"
+        f"Hierarchical Taxonomy Categories: {json.dumps(prompt_taxonomy_catalog(), ensure_ascii=False)}\n"
+        f"Legacy Departments: {json.dumps(dept_catalog, ensure_ascii=False)}\n"
         f"Language code: {lang_instruction}\n"
         f"Forced department_id (if user already tapped): {selected_department_id or 'None'}\n"
         f"Already confirmed facts from citizen (incorporate directly and do not re-ask): {json.dumps(confirmed_facts, ensure_ascii=False)}\n"
         f"User narrative: {text}\n\n"
         "Return ONLY valid JSON with keys:\n"
         f"- detected_language (one of {supported_list} matching the user's narrative)\n"
-        "- department_id (string from list)\n"
+        "- category_id (string from Hierarchical Taxonomy Categories)\n"
+        "- issue_type_id (matching issue_types[].id inside that category, or null)\n"
+        "- department_id (matching legacy_department_id from list, including 'dept_general_legal' for general legal cases)\n"
+        "- classification_confidence (float 0.0-1.0)\n"
         "- confidence (float 0.0-1.0)\n"
-        "- alternate_department_ids (array of up to 2 plausible IDs if ambiguous)\n"
-        "- extracted_fields (object of string key-value facts found ONLY in user text; never invent values)\n"
+        "- alternate_category_ids (array of up to 2 plausible category_ids if ambiguous)\n"
+        "- alternate_department_ids (array of up to 2 plausible legacy IDs if ambiguous)\n"
+        "- location_details (object {state, district, municipality, ward, road_ownership} extracted strictly from text; null for unknown fields)\n"
+        "- extracted_fields (object of string key-value facts found ONLY in user text; never invent values; include opposite_party/reference_no if stated)\n"
+        "- custom_routing (if department_id=='dept_general_legal' and category_id=='cat_general_legal': object with authority_name, addressee_title, portal_name, portal_url, escalation_authority, helpline_number, helpline_label, sla_days, attachments [array], applicable_laws [array of {act, section, summary, verified_source}], else null)\n"
         "- plain_summary (2 concise sentences in user's language summarizing what they reported)\n"
-        "- english_summary (2 concise sentences in English summarizing the grievance and department)\n"
-        "- formal_subject (concise formal subject line in English)\n"
+        "- english_summary (2 concise sentences in English summarizing the grievance and category)\n"
+        "- formal_subject (concise formal subject line in English tailored to the exact legal issue)\n"
         "- formal_narrative (clear, formal English statement of facts based strictly on user text and confirmed facts)\n"
+        "- formal_relief (concise formal English prayer/relief sought tailored to the legal issue)\n"
         "- missing_field_questions (array of objects {field_key, question_in_user_language, question_in_english} for "
         "MANDATORY fields absent from user text and already confirmed facts; "
         "phrase warmly as a trusted local helper; max 2 questions; [] if all present)\n"
     )
-    return _call_llm_json(prompt, validator=lambda p: bool(get_department_by_id(p.get("department_id"))))
+    return _call_llm_json(
+        prompt,
+        validator=lambda p: bool(get_department_by_id(p.get("department_id")) or get_category_by_id(p.get("category_id"))),
+    )
 
 
 def _strip_field_filler_local(field_key: str, spoken: str) -> str:
@@ -1521,15 +1553,25 @@ def _build_portal_copy_fields(
         {"label": "Target Portal", "value": dept.get("portal", "")},
         {"label": "Complainant Name", "value": facts.get("complainant_name") or "Citizen Applicant"},
     ]
+    seen_keys = {"complainant_name", "age", "amount"}
     if facts.get("age"):
         fields.append({"label": "Applicant Age", "value": facts["age"]})
     for req_field in dept.get("required_fields", []):
         k = req_field["key"]
+        seen_keys.add(k)
         if k in {"complainant_name", "age"}:
             continue
         val = facts.get(k)
         if val:
             fields.append({"label": req_field["label"], "value": val})
+    for extra_k, extra_v in facts.items():
+        if extra_k not in seen_keys and isinstance(extra_v, str) and extra_v.strip():
+            fields.append(
+                {
+                    "label": FIELD_LABELS.get(extra_k, extra_k.replace("_", " ").title()),
+                    "value": extra_v.strip(),
+                }
+            )
     if facts.get("amount"):
         fields.append({"label": "Disputed / Claim Amount", "value": facts["amount"]})
     fields.append({"label": "Subject / Title", "value": subject})
@@ -1928,36 +1970,241 @@ def parse_voice_edit_command(
     return {"matched": False, "field": None, "value": None, "current_fields": current_fields or {}}
 
 
+_VAGUE_COMPLAINT_FILLER = {
+    "mere", "mera", "meri", "hamara", "hamari", "humara", "humari", "area", "locality",
+    "ward", "no", "number", "sector", "block", "district", "mein", "me", "se", "ko",
+    "ki", "ka", "ke", "hai", "hain", "ho", "raha", "rahi", "dikkat", "pareshani",
+    "problem", "problems", "issue", "issues", "complaint", "complaints", "grievance",
+    "lodge", "karna", "karni", "kar", "karo", "banani", "banana", "help", "madad",
+    "please", "i", "have", "a", "an", "the", "in", "at", "on", "my", "our", "here",
+    "there", "is", "are", "want", "to", "file", "make", "register", "hello", "hi",
+    "namaste", "sir", "madam", "ji", "for", "since", "days", "weeks", "months", "years",
+    "samasya", "समस्या", "दिक्कत", "शिकायत", "कम्प्लेन", "परेशानी", "मदद", "वार्ड", "मेरा", "मेरे", "में", "है",
+}
+
+_TRUSTED_PORTAL_HOSTS = (
+    "pgportal.gov.in",
+    "nalsa.gov.in",
+    "ecourts.gov.in",
+    "digitalpolice.gov.in",
+    "samadhan.labour.gov.in",
+    "consumerhelpline.gov.in",
+    "rtionline.gov.in",
+    "cms.rbi.org.in",
+    "cybercrime.gov.in",
+    "nfsa.gov.in",
+    "cgrms.pmjay.gov.in",
+    "incometax.gov.in",
+    "parivahan.gov.in",
+    "railmadad.indianrailways.gov.in",
+    "dot.gov.in",
+    "sancharsaathi.gov.in",
+)
+
+
+def _has_concrete_complaint_topic(text: str) -> bool:
+    """Return True if text states a concrete legal/civic subject rather than just a vague greeting/location."""
+    tokens = [t.lower().strip(".,!?।:-") for t in (text or "").split()]
+    substantive = [
+        t for t in tokens
+        if t and not t.isdigit() and t not in _VAGUE_COMPLAINT_FILLER
+    ]
+    return len(substantive) >= 2
+
+
+def _apply_custom_routing(
+    dept: dict[str, Any],
+    llm_payload: dict[str, Any] | None,
+) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
+    """Overlay LLM custom_routing onto dept_general_legal without mutating global templates."""
+    cloned = dict(dept)
+    if cloned.get("id") != GENERAL_LEGAL_DEPT["id"] or not isinstance(llm_payload, dict):
+        return cloned, None
+    routing = llm_payload.get("custom_routing")
+    if not isinstance(routing, dict):
+        return cloned, None
+
+    auth_name = str(routing.get("authority_name") or "").strip()
+    if auth_name:
+        cloned["name"] = auth_name
+        cloned["short_title"] = auth_name[:60]
+    addressee = str(routing.get("addressee_title") or "").strip()
+    if addressee:
+        cloned["addressee_title"] = addressee
+    portal_name = str(routing.get("portal_name") or "").strip()
+    if portal_name:
+        cloned["portal"] = portal_name
+    raw_url = str(routing.get("portal_url") or "").strip()
+    if raw_url.startswith("https://") and any(host in raw_url for host in _TRUSTED_PORTAL_HOSTS):
+        cloned["portal_url"] = raw_url
+    esc = str(routing.get("escalation_authority") or "").strip()
+    if esc:
+        cloned["escalation_authority"] = esc
+    try:
+        sla_val = int(routing.get("sla_days")) if routing.get("sla_days") is not None else None
+        if sla_val and 1 <= sla_val <= 180:
+            cloned["sla_days"] = sla_val
+    except (TypeError, ValueError):
+        pass
+
+    h_num_raw = str(routing.get("helpline_number") or "").strip()
+    h_num_match = re.search(r"(\d[\d\s-]{2,15}\d|\d{3,6})", h_num_raw)
+    h_num = h_num_match.group(1).strip() if h_num_match else ""
+    h_lbl = str(routing.get("helpline_label") or "").strip()
+    if h_num:
+        cloned["helpline"] = {
+            "number": h_num,
+            "label": h_lbl or "Legal Aid / Grievance Helpline",
+        }
+
+    raw_att = routing.get("attachments")
+    if isinstance(raw_att, list):
+        clean_att = [str(a).strip() for a in raw_att if str(a).strip()]
+        if clean_att:
+            cloned["attachments"] = clean_att[:6]
+
+    custom_statutes: list[dict[str, Any]] | None = None
+    raw_laws = routing.get("applicable_laws")
+    if isinstance(raw_laws, list):
+        parsed_laws: list[dict[str, Any]] = []
+        for idx, item in enumerate(raw_laws[:4]):
+            if not isinstance(item, dict):
+                continue
+            act = str(item.get("act") or "").strip()
+            if not act:
+                continue
+            parsed_laws.append(
+                {
+                    "id": f"statute_custom_{idx + 1}",
+                    "act": act,
+                    "section": str(item.get("section") or "Applicable Provisions").strip(),
+                    "summary": str(item.get("summary") or "Relevant Indian statutory protection.").strip(),
+                    "verified_source": str(item.get("verified_source") or "Indian Statutory Law").strip(),
+                }
+            )
+        if parsed_laws:
+            custom_statutes = parsed_laws
+
+    return cloned, custom_statutes
+
+
+_SPECIFIC_WATER_SANITATION_RE = re.compile(
+    r"\b(?:water\s+supply|drinking\s+water|drinking|tap|pipe|pipeline|sewer|drain|nala|garbage|kachra|sanitation|contaminated|paani|pani|jal|neellu|tanni|thanni)\b"
+    r"|पानी|जल|नाली|कचरा|నీళ్ళు|త్రాగునీరు|కాలువ|చెత్త|தண்ணீர்|குடிநீர்|சாக்கடை|ನೀರು",
+    re.IGNORECASE,
+)
+_STORMWATER_ONLY_RE = re.compile(
+    r"\b(?:rainwater|rain\s*water|stormwater|storm\s*water|waterlogging|water\s*logging|floodwater|puddle)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_ambiguous_water_complaint(text: str, ranked: list[dict[str, Any]]) -> bool:
+    """Return True when only generic 'water' matches without specific supply/pipe/sewer/sanitation evidence."""
+    if not text or not ranked:
+        return False
+    top = ranked[0]
+    if top["department"].get("id") != "dept_municipal_water":
+        return False
+    if _SPECIFIC_WATER_SANITATION_RE.search(text):
+        return False
+    return top.get("score", 0) <= 3 and top.get("hits", 0) <= 1
+
+
 def _resolve_department_selection(
     ranked: list[dict[str, Any]],
     selected_department_id: str | None = None,
     llm_dept_id: str | None = None,
     llm_confidence: float | None = None,
     llm_alternates: list[str] | None = None,
+    has_concrete_topic: bool = False,
+    text: str = "",
 ) -> tuple[dict[str, Any], float, bool, list[dict[str, Any]]]:
-    """Resolve matched verified department, confidence score, ambiguity flag, and up to 3 candidates."""
+    """Resolve matched department (12 specialized or general legal), confidence, ambiguity, and candidates."""
+    score_by_id = {item["department"]["id"]: int(item.get("score", 0)) for item in ranked}
+    top_score = ranked[0]["score"] if ranked else 0
+    second_score = ranked[1]["score"] if len(ranked) > 1 else 0
+    ambiguous_water = _is_ambiguous_water_complaint(text, ranked)
+    stormwater_only = bool(
+        text
+        and _STORMWATER_ONLY_RE.search(text)
+        and score_by_id.get("dept_municipal_water", 0) == 0
+        and not _SPECIFIC_WATER_SANITATION_RE.search(text)
+    )
+
     forced_dept = get_department_by_id(selected_department_id)
     if forced_dept:
         dept = forced_dept
         confidence = 0.98
         needs_disambiguation = False
+    elif ambiguous_water:
+        # Generic outdoor 'dirty water' / 'water entering after rainfall' without pipe/sewer/supply terms
+        # should trigger clarification between Municipal Water/Sanitation and Municipal Stormwater/General Civic.
+        dept = get_department_by_id("dept_municipal_water") or dict(GENERAL_LEGAL_DEPT)
+        confidence = min(float(llm_confidence if llm_confidence is not None else 0.54), 0.56)
+        needs_disambiguation = True
     elif llm_dept_id and get_department_by_id(llm_dept_id):
-        dept = get_department_by_id(llm_dept_id) or (ranked[0]["department"] if ranked else DEPARTMENTS[0])
-        confidence = float(llm_confidence if llm_confidence is not None else 0.82)
-        needs_disambiguation = confidence < 0.62
+        # Guardrail 1: Never allow an LLM guess for a zero-KB specialized bucket (e.g. Municipal Water on
+        # exposed electrical wires or damaged electric poles) to override a clear KB specialized winner.
+        if (
+            llm_dept_id != GENERAL_LEGAL_DEPT["id"]
+            and score_by_id.get(llm_dept_id, 0) == 0
+            and top_score >= 3
+            and (top_score - second_score) >= 2
+        ):
+            dept = ranked[0]["department"]
+            confidence = max(0.66, float(ranked[0]["confidence"]))
+            needs_disambiguation = False
+        # Guardrail 2: Stormwater / stagnant rainwater without drinking-water, pipe, or sewer keywords
+        # must route consistently to dept_general_legal across both local and live pipelines.
+        elif llm_dept_id == "dept_municipal_water" and stormwater_only:
+            dept = dict(GENERAL_LEGAL_DEPT)
+            confidence = 0.72
+            needs_disambiguation = False
+        else:
+            dept = get_department_by_id(llm_dept_id) or (ranked[0]["department"] if ranked else dict(GENERAL_LEGAL_DEPT))
+            confidence = float(llm_confidence if llm_confidence is not None else 0.82)
+            needs_disambiguation = confidence < 0.62
     else:
-        dept = ranked[0]["department"] if ranked else DEPARTMENTS[0]
-        confidence = ranked[0]["confidence"] if ranked else 0.35
-        top_score = ranked[0]["score"] if ranked else 0
-        second_score = ranked[1]["score"] if len(ranked) > 1 else 0
-        needs_disambiguation = (
-            top_score == 0
-            or (second_score > 0 and (top_score - second_score) <= 2)
-            or (confidence < 0.55)
-        )
+        if top_score == 0 and has_concrete_topic:
+            dept = dict(GENERAL_LEGAL_DEPT)
+            confidence = 0.72
+            needs_disambiguation = False
+        else:
+            dept = ranked[0]["department"] if ranked else dict(GENERAL_LEGAL_DEPT)
+            confidence = ranked[0]["confidence"] if ranked else 0.35
+            needs_disambiguation = (
+                top_score == 0
+                or (second_score > 0 and (top_score - second_score) <= 2)
+                or (confidence < 0.55)
+            )
 
     candidates: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
+    if ambiguous_water:
+        for cid, conf_val in (("dept_municipal_water", 0.54), (GENERAL_LEGAL_DEPT["id"], 0.48)):
+            cdept = get_department_by_id(cid)
+            if cdept and cdept["id"] not in seen_ids:
+                seen_ids.add(cdept["id"])
+                desc = (
+                    "Municipal stormwater drainage, road waterlogging, or neighbour/property drainage"
+                    if cid == GENERAL_LEGAL_DEPT["id"]
+                    else cdept.get("description", "")
+                )
+                candidates.append(
+                    {
+                        "id": cdept["id"],
+                        "short_title": (
+                            "Stormwater / Road Drainage (Municipal)"
+                            if cid == GENERAL_LEGAL_DEPT["id"]
+                            else cdept.get("short_title", cdept["name"])
+                        ),
+                        "name": cdept["name"],
+                        "description": desc,
+                        "portal": cdept["portal"],
+                        "confidence": conf_val,
+                    }
+                )
     if llm_alternates:
         for cid in [dept.get("id"), *llm_alternates]:
             cdept = get_department_by_id(cid)
@@ -2121,12 +2368,44 @@ def _build_draft_payload(
     resolved_lang: str,
     llm_payload: dict[str, Any] | None = None,
     explicit_values: dict[str, str] | None = None,
+    phase2: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build bilingual summaries, verified statutes, formal_complaint, portal_kit, and portal_autofill."""
-    category = dept.get("category", "rti_transparency")
-    statutes = get_verified_statutes(category)
+    effective_dept, custom_statutes = _apply_custom_routing(dept, llm_payload)
+    category = effective_dept.get("category", "general_legal_grievance")
 
-    formal_subject = (llm_payload or {}).get("formal_subject") or _build_department_subject(dept, merged_facts)
+    p2_class = (phase2 or {}).get("classification") or {}
+    p2_juris = (phase2 or {}).get("jurisdiction") or {}
+    p2_auth = (phase2 or {}).get("authority_resolution") or {}
+
+    if phase2:
+        is_custom_routed = bool(
+            effective_dept.get("id") == GENERAL_LEGAL_DEPT["id"]
+            and custom_statutes is not None
+            and p2_class.get("category_id") == "cat_general_legal"
+        )
+        effective_dept = sync_legacy_department_with_phase2(
+            base_dept=effective_dept,
+            classification=p2_class,
+            authority_resolution=p2_auth,
+            is_custom_routed=is_custom_routed,
+        )
+
+    if custom_statutes:
+        statutes = custom_statutes
+    elif p2_class.get("statute_categories"):
+        seen_st_ids: set[str] = set()
+        merged_statutes: list[dict[str, Any]] = []
+        for scat in p2_class["statute_categories"]:
+            for st in get_verified_statutes(scat):
+                if st["id"] not in seen_st_ids:
+                    seen_st_ids.add(st["id"])
+                    merged_statutes.append(st)
+        statutes = merged_statutes or get_verified_statutes(category)
+    else:
+        statutes = get_verified_statutes(category)
+
+    formal_subject = (llm_payload or {}).get("formal_subject") or _build_department_subject(effective_dept, merged_facts)
     llm_narrative = (llm_payload or {}).get("formal_narrative")
     if isinstance(llm_narrative, str) and llm_narrative.strip():
         formal_narrative = _ensure_clarified_facts_in_narrative(
@@ -2135,62 +2414,102 @@ def _build_draft_payload(
             explicit_values,
         )
     else:
-        formal_narrative = _build_formal_narrative(dept, merged_facts, raw_narrative)
+        formal_narrative = _build_formal_narrative(effective_dept, merged_facts, raw_narrative)
 
-    relief_prayer = (llm_payload or {}).get("formal_relief") or _build_relief_prayer(dept, merged_facts)
+    relief_prayer = (llm_payload or {}).get("formal_relief") or _build_relief_prayer(effective_dept, merged_facts)
 
-    limit = int(dept.get("portal_description_limit", 2000))
+    limit = int(effective_dept.get("portal_description_limit", 2000))
     safe_desc = formal_narrative[:limit]
 
     spoken_summary = (llm_payload or {}).get("plain_summary") or _build_localized_summary(
-        resolved_lang, dept, merged_facts, statutes
+        resolved_lang, effective_dept, merged_facts, statutes
     )
     spoken_summary_en = (llm_payload or {}).get("english_summary") or _build_english_summary(
-        dept, merged_facts, statutes
+        effective_dept, merged_facts, statutes
+    )
+
+    portal_url_out = effective_dept.get("portal_url")
+    portal_name_out = str(effective_dept.get("portal") or "CPGRAMS / Official Portal")
+    submission_steps = build_submission_instructions(
+        authority_resolution=p2_auth,
+        portal_url=portal_url_out,
+        portal_name=portal_name_out,
+        helpline=effective_dept.get("helpline"),
+    )
+    draft_disclaimer = (
+        "Prepared via NyayaDoot as a citizen reference draft only. NyayaDoot has NOT submitted "
+        "this complaint to any government authority."
     )
 
     portal_kit = {
-        "target_portal": dept.get("portal"),
-        "portal_url": dept.get("portal_url"),
-        "sla_days": dept.get("sla_days", 30),
-        "escalation_authority": dept.get("escalation_authority"),
-        "urgent_banner": dept.get("urgent_banner"),
-        "helpline": dept.get("helpline"),
+        "target_portal": portal_name_out,
+        "portal_url": portal_url_out,
+        "portal_verification_status": p2_auth.get("verification_status", effective_dept.get("verification_status", "verified_umbrella_only")),
+        "verification_label": p2_auth.get("verification_label", effective_dept.get("verification_label", "Official Portal")),
+        "submission_instructions": submission_steps,
+        "draft_disclaimer": draft_disclaimer,
+        "sla_days": effective_dept.get("sla_days", 30),
+        "escalation_authority": effective_dept.get("escalation_authority"),
+        "urgent_banner": effective_dept.get("urgent_banner"),
+        "helpline": effective_dept.get("helpline"),
+        "authority_confidence": p2_auth.get("authority_confidence"),
+        "resolution_status": p2_auth.get("resolution_status"),
+        "candidate_authorities": p2_auth.get("candidate_authorities", []),
+        "jurisdiction_missing": p2_auth.get("jurisdiction_missing", []),
+        "clarification_questions": p2_auth.get("clarification_questions", []),
         "character_limit": limit,
         "character_count": len(safe_desc),
         "character_safe_description": safe_desc,
-        "copy_fields": _build_portal_copy_fields(dept, merged_facts, formal_subject, safe_desc),
-        "attachments": dept.get("attachments", []),
+        "copy_fields": _build_portal_copy_fields(effective_dept, merged_facts, formal_subject, safe_desc),
+        "attachments": effective_dept.get("attachments", []),
     }
 
     formal_complaint = {
-        "template": dept.get("pdf_template", "generic"),
-        "addressee": dept.get("addressee_title", dept.get("name")),
-        "department_name": dept.get("name"),
+        "template": effective_dept.get("pdf_template", "generic"),
+        "complaint_title": formal_subject,
+        "complaint_domain": p2_class.get("domain_name"),
+        "complaint_category": p2_class.get("category_name") or effective_dept.get("short_title"),
+        "complaint_issue_type": p2_class.get("issue_type_name"),
+        "sub_issue": p2_class.get("sub_issue"),
+        "addressee": effective_dept.get("addressee_title", effective_dept.get("name")),
+        "department_name": effective_dept.get("name"),
         "subject": formal_subject,
         "statement_of_facts": formal_narrative,
         "relief_sought": relief_prayer,
         "details": merged_facts,
         "verified_statutes": statutes,
-        "attachments": dept.get("attachments", []),
+        "attachments": effective_dept.get("attachments", []),
+        "jurisdiction": p2_juris,
+        "authority_resolution": {
+            "selected_authority_id": p2_auth.get("selected_authority_id"),
+            "resolution_status": p2_auth.get("resolution_status"),
+            "verification_status": p2_auth.get("verification_status"),
+            "verification_label": p2_auth.get("verification_label"),
+            "authority_confidence": p2_auth.get("authority_confidence"),
+            "explanation": p2_auth.get("explanation"),
+        } if p2_auth else None,
+        "portal_url": portal_url_out,
+        "submission_instructions": submission_steps,
+        "draft_disclaimer": draft_disclaimer,
     }
 
     portal_autofill = {
-        "target_portal": dept.get("portal"),
-        "portal_url": dept.get("portal_url"),
+        "target_portal": effective_dept.get("portal"),
+        "portal_url": effective_dept.get("portal_url"),
         "grievance_category": category,
-        "ministry_or_department": dept.get("name"),
+        "ministry_or_department": effective_dept.get("name"),
         "complainant_name": merged_facts.get("complainant_name") or "Citizen Applicant",
         "applicant_age": merged_facts.get("age") or "Not specified",
         "location_ward_district": merged_facts.get("location") or "To be confirmed",
         "pending_duration": merged_facts.get("duration") or "To be confirmed",
         "amount_involved": merged_facts.get("amount") or "N/A",
         "subject": formal_subject,
-        "escalation_authority": dept.get("escalation_authority"),
-        "expected_sla_days": dept.get("sla_days", 30),
+        "escalation_authority": effective_dept.get("escalation_authority"),
+        "expected_sla_days": effective_dept.get("sla_days", 30),
     }
 
     return {
+        "department": effective_dept,
         "statutes": statutes,
         "spoken_summary": spoken_summary,
         "spoken_summary_en": spoken_summary_en,
@@ -2209,6 +2528,8 @@ def analyze_grievance(
     selected_department_id: str | None = None,
     field_values: dict[str, str] | None = None,
     skip_clarify: bool = False,
+    selected_category_id: str | None = None,
+    selected_authority_id: str | None = None,
 ) -> dict[str, Any]:
     """Convert raw spoken narrative into a verified, department-specific structured grievance."""
     cleaned = " ".join(text.strip().split())
@@ -2255,15 +2576,18 @@ def analyze_grievance(
             lang_cfg = LANGUAGE_PROMPTS.get(resolved_lang, LANGUAGE_PROMPTS["en-IN"])
     analysis_engine = llm_result.get("_engine", "local-verified-kb") if llm_result else "local-verified-kb"
 
-    # 2. Resolve department selection (user tap override > LLM valid ID > local top-1)
+    # 2. Resolve department selection (user tap override > LLM valid ID > local top-1 / general legal)
     dept, confidence, needs_disambiguation, candidate_departments = _resolve_department_selection(
         ranked=ranked,
         selected_department_id=selected_department_id,
         llm_dept_id=(llm_result or {}).get("department_id"),
         llm_confidence=(llm_result or {}).get("confidence"),
         llm_alternates=(llm_result or {}).get("alternate_department_ids"),
+        has_concrete_topic=_has_concrete_complaint_topic(cleaned),
+        text=cleaned,
     )
-    category = dept.get("category", "rti_transparency")
+    dept, _ = _apply_custom_routing(dept, llm_result)
+    category = dept.get("category", "general_legal_grievance")
 
     # 3. Extract & merge department-specific facts (explicit overrides win)
     merged_facts, incident_dates = _merge_facts(
@@ -2296,7 +2620,23 @@ def analyze_grievance(
         )
     )
 
-    # 5. Formal Subject, Narrative & Dual Output
+    # 5. Evaluate Phase 2 hierarchical taxonomy, jurisdiction, and deterministic authority resolution
+    phase2 = evaluate_phase2_pipeline(
+        text=cleaned,
+        known_facts=merged_facts,
+        llm_payload=llm_result,
+        selected_department_id=selected_department_id,
+        selected_category_id=selected_category_id,
+        selected_authority_id=selected_authority_id,
+        has_concrete_topic=_has_concrete_complaint_topic(cleaned),
+    )
+    if selected_category_id:
+        dept = legacy_dept_for_category(phase2["classification"]["category_id"])
+        category = dept.get("category", category)
+        confidence = phase2["classification"]["classification_confidence"]
+        needs_disambiguation = bool(phase2["classification"]["needs_clarification"])
+
+    # 6. Formal Subject, Narrative & Dual Output
     draft = _build_draft_payload(
         dept=dept,
         merged_facts=merged_facts,
@@ -2304,16 +2644,21 @@ def analyze_grievance(
         resolved_lang=resolved_lang,
         llm_payload=llm_result,
         explicit_values=explicit_overrides,
+        phase2=phase2,
     )
 
     return {
         "needs_retry": False,
+        "taxonomy_version": TAXONOMY_VERSION,
         "analysis_engine": analysis_engine,
         "fallback_from": (llm_result or {}).get("_fallback_from"),
         "language": resolved_lang,
         "detected_language": resolved_lang,
         "detected_language_label": get_language_label(resolved_lang),
         "category": category,
+        "classification": phase2["classification"],
+        "jurisdiction": phase2["jurisdiction"],
+        "authority_resolution": phase2["authority_resolution"],
         "confidence": confidence,
         "low_confidence_warning": confidence < 0.62,
         "needs_disambiguation": needs_disambiguation,
@@ -2322,7 +2667,7 @@ def analyze_grievance(
         "confirm_prompt": lang_cfg["confirm_ask"],
         "next_step_voice": lang_cfg["next_step_voice"],
         "candidate_departments": candidate_departments,
-        "department": dept,
+        "department": draft["department"],
         "verified_statutes": draft["statutes"],
         "incident_dates": incident_dates,
         "field_confidence": field_confidence,
@@ -2427,6 +2772,22 @@ def _build_empathetic_turn_reply(
         en = "Your grievance matches more than one department. Please select the best matching authority card below so I can route your petition accurately."
         return local, en
 
+    if dept is None and not ready_to_draft:
+        en = (
+            f"I hear you.{saved_summary_en} Could you tell me what specific issue you are facing "
+            "(for example, electricity shortage, water, pension, ration, banking, police, or hospital)?"
+        ).strip()
+        no_dept_local = {
+            "hi-IN": "मैं आपकी बात समझ रहा हूँ। कृपया बताएं कि आपकी समस्या किस विषय से जुड़ी है (जैसे बिजली कटौती, पानी, पेंशन, राशन, बैंक या पुलिस)?",
+            "bho-IN": "हम रउआ बात समझत बानी। कृपया बताईं कि दिक्कत कवन चीज के बा (जइसे बिजली, पानी, पेंशन, राशन भा बैंक)?",
+            "te-IN": "మీరు చెప్పేది నాకు అర్థమైంది. దయచేసి మీ సమస్య ఏమిటో స్పష్టంగా చెప్పండి (ఉదాహరణకు కరెంట్, నీరు, పెన్షన్, రేషన్ లేదా బ్యాంక్)?",
+            "bn-IN": "আমি আপনার কথা বুঝতে পারছি। অনুগ্রহ করে জানান আপনার সমস্যাটি কী বিষয়ক (যেমন বিদ্যুৎ, জল, পেনশন, রেশন বা ব্যাংক)?",
+            "mr-IN": "तुमचे म्हणणे मला समजले. कृपया तुमची नेमकी समस्या कोणती आहे ते सांगा (उदा. वीजपुरवठा, पाणी, पेन्शन, रेशन किंवा बँक)?",
+            "ta-IN": "உங்கள் பேச்சு புரிகிறது. உங்கள் பிரச்சனை எதைப் பற்றியது என்று சொல்லுங்கள் (உதா. மின்சாரம், தண்ணீர், பென்ஷன், ரேஷன்)?",
+            "kn-IN": "ನಿಮ್ಮ ಮಾತು ಅರ್ಥವಾಯಿತು. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಸಮಸ್ಯೆ ಯಾವುದಕ್ಕೆ ಸಂಬಂಧಿಸಿದೆ ಎಂದು ಹೇಳಿ (ಉದಾ. ವಿದ್ಯುತ್, ನೀರು, ಪಿಂಚಣಿ, ರೇಷನ್)?",
+        }
+        return no_dept_local.get(lang_code, en), en
+
     if ready_to_draft:
         en = (
             f"Thank you!{saved_summary_en} Everything needed for {dept_name} (SLA: {sla} days) is now ready. "
@@ -2475,6 +2836,8 @@ def _build_agent_llm_prompt(
         {
             "id": d["id"],
             "name": d["name"],
+            "short_title": d.get("short_title", d["name"]),
+            "description": d.get("description", ""),
             "category": d["category"],
             "sla_days": d.get("sla_days", 30),
             "portal": d.get("portal"),
@@ -2484,7 +2847,7 @@ def _build_agent_llm_prompt(
                 if not rf.get("optional_for_prompt")
             ],
         }
-        for d in DEPARTMENTS
+        for d in [*DEPARTMENTS, GENERAL_LEGAL_DEPT]
     ]
     supported_list = ", ".join(SUPPORTED_LANGUAGE_CODES)
     lang_line = (
@@ -2499,19 +2862,29 @@ def _build_agent_llm_prompt(
         else f"Latest citizen message: {user_text or '(Force draft requested)'}"
     )
     return (
-        "You are NyayaDoot, an empathetic Indian legal & civic voice assistant.\n"
-        "You MUST strictly ground department classification ONLY in this verified list (never invent IDs):\n"
-        f"{json.dumps(dept_catalog, ensure_ascii=False)}\n"
+        "You are NyayaDoot, a universal empathetic Indian legal & civic voice assistant capable of handling ANY legal, civil, criminal, consumer, tenancy, employment, property, family, municipal, or statutory complaint.\n"
+        "Choose a specialized department_id below if the issue clearly fits it. For ANY OTHER legal or civic issue outside those 12 specialized templates "
+        "(e.g., landlord security deposit / eviction, private employer unpaid salary / harassment, road potholes / encroachment / noise, pure stormwater / rainwater stagnation, cheque bounce u/s 138 NI Act, builder / RERA delay, general criminal/theft complaint, traffic/tax/education/telecom/railway dispute, etc.), "
+        "use department_id='dept_general_legal' and fill custom_routing with the exact Indian legal authority, laws, portal, and helpline.\n"
+        "Domain boundary & disambiguation rules:\n"
+        "- 'dept_municipal_water' is ONLY for drinking water supply, leaking water pipelines, sewage/blocked drains, or garbage/sanitation — NEVER route exposed electrical wires, damaged electric poles, streetlights, or potholes to 'dept_municipal_water'.\n"
+        "- Exposed electrical wires, damaged electrical poles, streetlights, burnt transformers, meters, and power outages belong to 'dept_electricity'.\n"
+        "- Pure stagnant rainwater or road stormwater without drinking-water supply or sewer mention belongs to 'dept_general_legal' (Municipal Stormwater Drainage / Engineering).\n"
+        "- When a complaint about dirty water or water accumulation outside a residence is ambiguous (could be drinking-water pipe leak / municipal sewer vs stormwater / road drainage), set needs_disambiguation=true, confidence <= 0.56, alternate_department_ids=['dept_municipal_water','dept_general_legal'], and ask which one it is.\n"
+        "- Never invent government portal URLs or helplines; NyayaDoot resolves verified official authorities deterministically from its registry.\n"
+        f"Hierarchical Taxonomy Categories: {json.dumps(prompt_taxonomy_catalog(), ensure_ascii=False)}\n"
+        f"Legacy Departments: {json.dumps(dept_catalog, ensure_ascii=False)}\n"
         f"Language requirement: {lang_line}\n"
         f"Conversation history so far: {json.dumps(compact_history, ensure_ascii=False)}\n"
         f"Already collected known_facts (preserve unless corrected; never re-ask these or facts answered in history): {json.dumps(known_facts, ensure_ascii=False)}\n"
-        f"User-selected department_id: {selected_department_id or 'None'}\n"
+        f"User-selected department_id (only lock if explicitly chosen by user, otherwise re-evaluate from conversation): {selected_department_id or 'None'}\n"
         f"force_draft requested: {force_draft}\n"
         f"{user_turn_block}\n\n"
-        "Respond empathetically and smartly in the citizen's language: acknowledge their specific issue, "
-        "name the likely authority and SLA, extract any new facts (complainant_name, age, location, duration, amount, and department fields), "
-        "and ask ONLY ONE context-aware next question at a time (in warm, everyday spoken style of detected_language for reply_local, "
-        "while keeping formal_subject and formal_narrative in crisp formal English).\n"
+        "Respond empathetically and smartly in the citizen's language: acknowledge their specific legal or civic issue, "
+        "name the appropriate Indian authority/court/forum and statutory basis, extract any new facts (complainant_name, age, location, duration, amount, incident_date, opposite_party, reference_no, and relevant domain facts), "
+        "and ask ONLY ONE context-aware next question tailored to THAT specific legal issue (in warm, everyday spoken style of detected_language for reply_local, "
+        "while keeping formal_subject, formal_narrative, and formal_relief in crisp formal English).\n"
+        "If the citizen has NOT yet mentioned what kind of problem they are facing (e.g. only said 'I have a problem in my ward'), set department_id=null, confidence=0.2, needs_disambiguation=false, and ask what issue they need help with.\n"
         "Strict extraction rules:\n"
         "- Only include a key in extracted_fields if the citizen EXPLICITLY stated it in this turn; NEVER copy a grievance sentence into age, name, or amount.\n"
         "- Strip ALL conversational filler/intros from extracted_fields: e.g. from 'My name is Mukesh', 'I am Mukesh', or 'Mera naam Mukesh hai' extract ONLY 'Mukesh' (never 'My name is Mukesh').\n"
@@ -2520,23 +2893,30 @@ def _build_agent_llm_prompt(
         "- Fix obvious speech-to-text phonetic errors in Indian civic terms/addresses (e.g. 'VOD No. 14' / 'word no 14' -> 'Ward No. 14', 'kample locha' -> 'complaint lodge').\n"
         "- For extracted_fields['location'], preserve BOTH ward number AND specific ward/colony/area/city name in clean capitalized English (e.g. 'Ward No. 14, Kukatpally', 'Banjara Hills Ward', 'Kankarbagh, Patna'); if a ward number was already in known_facts and the citizen now adds the ward/area name, merge them.\n"
         "- Format extracted_fields['complainant_name'] and extracted_fields['location'] in clean, properly capitalized English/Roman script (e.g. 'Mukesh Kumar', 'Ward No. 14, Kukatpally').\n"
-        "If core/mandatory facts are all collected OR force_draft=true (when grievance topic is known), set ready_to_draft=true.\n"
+        "If core/mandatory facts for that legal issue are collected OR force_draft=true (when grievance topic is known), set ready_to_draft=true.\n"
         "Return ONLY valid JSON with these keys:\n"
         f"- detected_language (string in {supported_list})\n"
         "- user_transcript_local (string)\n"
         "- user_transcript_en (concise faithful English translation of user turn)\n"
-        "- department_id (string from verified list or null if genuinely unclear)\n"
+        "- category_id (string from Hierarchical Taxonomy Categories, or null if topic not yet stated)\n"
+        "- issue_type_id (matching issue_types[].id inside that category, or null)\n"
+        "- department_id (matching legacy_department_id from list including 'dept_general_legal', or null if topic not yet stated)\n"
+        "- classification_confidence (float 0.0-1.0)\n"
         "- confidence (float 0.0-1.0)\n"
         "- needs_disambiguation (boolean)\n"
-        "- alternate_department_ids (array of up to 2 plausible IDs if ambiguous)\n"
+        "- alternate_category_ids (array of up to 2 plausible category_ids if ambiguous)\n"
+        "- alternate_department_ids (array of up to 2 plausible legacy IDs if ambiguous)\n"
+        "- location_details (object {state, district, municipality, ward, road_ownership} extracted strictly from user speech; null if absent)\n"
+        "- custom_routing (if department_id=='dept_general_legal' and category_id=='cat_general_legal': object {authority_name, addressee_title, portal_name, portal_url, escalation_authority, helpline_number, helpline_label, sla_days, attachments [array], applicable_laws [array of {act, section, summary, verified_source}]}, else null)\n"
         "- extracted_fields (object of string key->value extracted from latest turn; never invent values)\n"
         "- reply_local (detailed empathetic reply + the ONE next question in detected_language; warm & helpful)\n"
         "- reply_en (same detailed empathetic reply + next question in English)\n"
         "- ready_to_draft (boolean)\n"
         "- plain_summary (if ready_to_draft=true: 2 sentence summary in detected_language, else null)\n"
         "- english_summary (if ready_to_draft=true: 2 sentence summary in English, else null)\n"
-        "- formal_subject (if ready_to_draft=true: formal English subject line, else null)\n"
+        "- formal_subject (if ready_to_draft=true: formal English subject line tailored to the exact legal issue, else null)\n"
         "- formal_narrative (if ready_to_draft=true: formal English Statement of Facts incorporating all known_facts & history, else null)\n"
+        "- formal_relief (if ready_to_draft=true: formal English Prayer / Relief Sought tailored to the exact legal issue, else null)\n"
     )
 
 
@@ -2633,6 +3013,8 @@ def run_agent_turn(
     selected_department_id: str | None = None,
     force_draft: bool = False,
     wispr_flow_mode: bool = False,
+    selected_category_id: str | None = None,
+    selected_authority_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute one autonomous multi-turn intake turn (LLM multimodal/text with deterministic zero-key fallback)."""
     hist = list(history or [])
@@ -2824,15 +3206,38 @@ def run_agent_turn(
             }
 
     # Resolve department & disambiguation
+    narrative_for_match = combined_narrative or raw_text
+    has_topic = _has_concrete_complaint_topic(narrative_for_match)
     dept, confidence, needs_disambiguation, candidates = _resolve_department_selection(
         ranked=ranked,
         selected_department_id=selected_department_id,
         llm_dept_id=(llm_turn or {}).get("department_id"),
         llm_confidence=(llm_turn or {}).get("confidence"),
         llm_alternates=(llm_turn or {}).get("alternate_department_ids"),
+        has_concrete_topic=has_topic,
+        text=narrative_for_match,
     )
-    if llm_turn is not None and isinstance(llm_turn.get("needs_disambiguation"), bool) and not selected_department_id:
-        needs_disambiguation = bool(llm_turn["needs_disambiguation"]) and confidence < 0.72
+    dept, _ = _apply_custom_routing(dept, llm_turn)
+    reconciled_override = bool(
+        llm_turn
+        and llm_turn.get("department_id")
+        and dept.get("id") != llm_turn.get("department_id")
+    )
+    if (
+        llm_turn is not None
+        and not reconciled_override
+        and isinstance(llm_turn.get("needs_disambiguation"), bool)
+        and not selected_department_id
+    ):
+        needs_disambiguation = needs_disambiguation or (bool(llm_turn["needs_disambiguation"]) and confidence < 0.72)
+    forced_disambig = bool(needs_disambiguation and not (llm_turn and llm_turn.get("needs_disambiguation")))
+    no_topic_yet = (
+        not selected_department_id
+        and not force_draft
+        and not (llm_turn and get_department_by_id(llm_turn.get("department_id")))
+        and (not ranked or ranked[0]["score"] == 0)
+        and not has_topic
+    )
     if force_draft:
         needs_disambiguation = False
 
@@ -2905,6 +3310,21 @@ def run_agent_turn(
                 }
             )
 
+    phase2 = evaluate_phase2_pipeline(
+        text=narrative_for_match,
+        known_facts=merged_facts,
+        llm_payload=llm_turn,
+        selected_department_id=selected_department_id,
+        selected_category_id=selected_category_id,
+        selected_authority_id=selected_authority_id,
+        has_concrete_topic=has_topic,
+    )
+    if selected_category_id:
+        dept = legacy_dept_for_category(phase2["classification"]["category_id"])
+        confidence = phase2["classification"]["classification_confidence"]
+        needs_disambiguation = bool(phase2["classification"]["needs_clarification"]) and not force_draft
+        no_topic_yet = False
+
     remaining_questions = _build_clarifying_questions(
         dept=dept,
         merged_facts=merged_facts,
@@ -2915,18 +3335,24 @@ def run_agent_turn(
     next_q = remaining_questions[0] if remaining_questions else None
 
     if llm_turn and isinstance(llm_turn.get("ready_to_draft"), bool):
-        ready_to_draft = bool(force_draft or (llm_turn["ready_to_draft"] and not needs_disambiguation))
+        ready_to_draft = bool(force_draft or (llm_turn["ready_to_draft"] and not needs_disambiguation and not no_topic_yet))
     else:
-        ready_to_draft = bool(force_draft or (not needs_disambiguation and len(remaining_questions) == 0))
+        ready_to_draft = bool(force_draft or (not needs_disambiguation and not no_topic_yet and len(remaining_questions) == 0))
 
     # Build empathetic reply (prefer LLM bilingual response when valid; else structured empathetic local fallback)
-    if llm_turn and (llm_turn.get("reply_local") or llm_turn.get("reply_en")) and not force_draft:
+    if (
+        llm_turn
+        and (llm_turn.get("reply_local") or llm_turn.get("reply_en"))
+        and not force_draft
+        and not reconciled_override
+        and not forced_disambig
+    ):
         reply_local = str(llm_turn.get("reply_local") or llm_turn.get("reply_en")).strip()
         reply_en = str(llm_turn.get("reply_en") or reply_local).strip()
     else:
         reply_local, reply_en = _build_empathetic_turn_reply(
             lang_code=resolved_lang,
-            dept=None if needs_disambiguation else dept,
+            dept=None if (needs_disambiguation or no_topic_yet) else dept,
             newly_extracted=newly_extracted,
             next_q=next_q,
             is_disambig=needs_disambiguation,
@@ -2943,10 +3369,23 @@ def run_agent_turn(
     if wispr_flow_mode and analysis_engine == "local-verified-kb":
         analysis_engine = "wispr_flow_dictation"
 
-    dept_out: dict[str, Any] | None = None if (needs_disambiguation and not selected_department_id) else dept
+    dept_out: dict[str, Any] | None = None
+    if not ((needs_disambiguation or no_topic_yet) and not selected_department_id and not selected_category_id):
+        is_custom_routed = bool(
+            dept.get("id") == GENERAL_LEGAL_DEPT["id"]
+            and isinstance((llm_turn or {}).get("custom_routing"), dict)
+            and phase2["classification"].get("category_id") == "cat_general_legal"
+        )
+        dept_out = sync_legacy_department_with_phase2(
+            base_dept=dept,
+            classification=phase2["classification"],
+            authority_resolution=phase2["authority_resolution"],
+            is_custom_routed=is_custom_routed,
+        )
 
     response: dict[str, Any] = {
         "needs_retry": False,
+        "taxonomy_version": TAXONOMY_VERSION,
         "detected_language": resolved_lang,
         "detected_language_label": get_language_label(resolved_lang),
         "language": resolved_lang,
@@ -2956,6 +3395,9 @@ def run_agent_turn(
         "reply_en": reply_en,
         "newly_extracted": newly_extracted,
         "known_facts": merged_facts,
+        "classification": phase2["classification"],
+        "jurisdiction": phase2["jurisdiction"],
+        "authority_resolution": phase2["authority_resolution"],
         "department": dept_out,
         "confidence": confidence,
         "low_confidence_warning": confidence < 0.62,
@@ -2977,8 +3419,9 @@ def run_agent_turn(
             resolved_lang=resolved_lang,
             llm_payload=llm_turn,
             explicit_values=merged_facts,
+            phase2=phase2,
         )
-        response["department"] = dept
+        response["department"] = draft_payload["department"]
         response["spoken_summary"] = draft_payload["spoken_summary"]
         response["spoken_summary_en"] = draft_payload["spoken_summary_en"]
         response["verified_statutes"] = draft_payload["statutes"]
@@ -3078,35 +3521,41 @@ def transcribe_audio_bytes(
                             "Ward",
                             "Ward No",
                             "Ward Number",
-                            "Colony",
-                            "Nagar",
-                            "Mohalla",
-                            "Sector",
-                            "District",
-                            "Panchayat",
-                            "Locality",
-                            "Complaint",
-                            "Lodge",
+                            "Electricity",
+                            "Power cut",
+                            "Power shortage",
+                            "Transformer",
+                            "Voltage",
+                            "Meter",
+                            "Street light",
                             "Water supply",
                             "Pipeline",
+                            "Colony",
+                            "Nagar",
+                            "District",
+                            "Panchayat",
+                            "Complaint",
+                            "Lodge",
                             "Pension",
                             "Aadhaar",
                             "Ration Card",
-                            "Electricity",
                             "MGNREGA",
                             "UTR",
                             "FIR",
                             "Ayushman",
                             "PM-JAY",
                             "e-District",
+                            "Consumer",
+                            "RTI",
                         ]
                     )
                 fields["language_code"] = "unknown" if is_auto else _sarvam_lang_code(language)
+                clean_mime = (content_type or "audio/webm").split(";")[0].strip().lower() or "audio/webm"
                 body, ctype = _encode_multipart(
                     fields,
                     "file",
                     filename,
-                    content_type,
+                    clean_mime,
                     audio_bytes,
                 )
                 req = urllib.request.Request(
